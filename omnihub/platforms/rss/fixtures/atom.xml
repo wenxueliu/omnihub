@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>Atom Example</title>
+  <entry>
+    <title>Typed</title>
+    <link rel="self" href="https://example.com/atom/self"/>
+    <link rel="alternate" href="https://example.com/atom/typed"/>
+    <updated>2026-10-25T03:04:50Z</updated>
+    <author><name>Grace</name></author>
+    <summary>Summary here.</summary>
+  </entry>
+</feed>

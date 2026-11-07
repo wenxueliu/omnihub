@@ -127,7 +127,7 @@ CLI 的完整参数与错误码见
 默认优先级是 10，因此普通 `search` 默认走公共网页；站点平台（`github`
 100、`bilibili` 110、`v2ex` 120、`reddit` 130、`youtube` 140、`twitter`
 150、`xueqiu` 160、`xiaohongshu` 170、`xiaoyuzhou` 180、`linkedin` 190、
-`deepwiki` 200、`notebooklm` 210、`wechat` 220、`zhihu` 230）通过 `--platform`，或
+`deepwiki` 200、`notebooklm` 210、`wechat` 220、`zhihu` 230、`rss` 240）通过 `--platform`，或
 routing 里自定义的 `intents` 使用。`read` 按 URL 域名
 先选站点平台，再自动把 `web` 作为最后一个来源。
 
@@ -145,6 +145,10 @@ routing 里自定义的 `intents` 使用。`read` 按 URL 域名
   daemon 可用时可用真实浏览器兜底（Reddit 的匿名 JSON 与 Jina 都返回 403）。
 - `youtube`：Exa `site:youtube.com` 搜索；Exa fetch 读取页面正文/字幕文本，
   daemon 可用时可用真实浏览器兜底。
+- `rss`：`read` 用标准库解析 RSS 2.0 / Atom / RDF 订阅源，按 feed 顺序返回
+  条目（标题、链接、作者、发布时间和正文纯文本）。feed 域名不固定，URL
+  路由无法识别，需显式指定 `--platform rss`；条目正文只有摘要时，再把
+  `url` 交给 `web` 平台读全文。
 - `twitter` / `xueqiu` / `xiaohongshu` / `linkedin` / `zhihu`：搜索与读取都通过
   kimi-webbridge 在用户已登录的真实浏览器里执行站点 JavaScript。平台目录
   只保存选择器与提取逻辑，`browse` 复合动作负责导航、等待选择器、登录/风控

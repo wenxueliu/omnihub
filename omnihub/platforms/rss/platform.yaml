@@ -1,0 +1,31 @@
+id: rss
+description: RSS 2.0, Atom and RDF (RSS 1.0) feed reads, normalized to items.
+version: 1
+level: default
+priority: 240
+capabilities: [http]
+domains: []
+
+check:
+  read: {target: "https://hnrss.org/frontpage"}
+
+requires:
+  adapters: [builtin]
+
+actions:
+  read:
+    params:
+      target:
+        type: str
+        format: url
+        required: true
+        description: RSS, Atom or RDF feed URL.
+    sources:
+      - adapter: builtin
+        name: rss-feed
+        call: read_feed
+        script: scripts/read.py
+        parse:
+          - json
+        priority: 10
+        timeout: 30

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:content="http://purl.org/rss/1.0/modules/content/">
+  <channel>
+    <title>Example Blog</title>
+    <link>https://example.com/</link>
+    <item>
+      <title>Understanding asyncio</title>
+      <link>https://example.com/asyncio</link>
+      <guid>https://example.com/asyncio</guid>
+      <dc:creator>Ada</dc:creator>
+      <pubDate>Sun, 25 Oct 2026 03:04:50 GMT</pubDate>
+      <description><![CDATA[<p>An <strong>introduction</strong> to event loops.</p>]]></description>
+      <content:encoded><![CDATA[<p>First paragraph.</p><p>Second paragraph.</p>]]></content:encoded>
+    </item>
+    <item>
+      <title>Rust ownership</title>
+      <link>https://example.com/rust</link>
+      <pubDate>Mon, 26 Oct 2026 04:05:06 +0800</pubDate>
+      <description>Borrowing rules explained.</description>
+    </item>
+  </channel>
+</rss>
