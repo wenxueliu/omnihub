@@ -1,7 +1,8 @@
 # 发布记录
 
-## 未发布（2026-11-24）
+## 0.2.0（2026-11-24）
 
+- **版本**：`0.2.0`（`pyproject.toml`、`omnihub.__version__`）
 - **范围**：新增 `arxiv` 平台（`search` / `read` / `download`）、`omnihub download`
   子命令与通用参数入口 `--param NAME=VALUE`；核心新增 `Context.http_bytes` 与
   `RawResult.body`，让平台脚本可以原样保存二进制文件。
