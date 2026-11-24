@@ -24,6 +24,9 @@
   **未跟踪**的 `omnihub/platforms/weread/` 目录：它没有 `platform.yaml`，
   使「每个平台目录都要有 manifest 与平台版 SKILL.md」的两个全目录断言失败；
   本次改动未触碰该目录，`git status` 也显示它是既有未跟踪内容。
+- **干净克隆**：`git clone` 后 `python -m pytest` → 500 passed；构建出的
+  wheel/sdist 只包含已提交文件（无 `weread/`、无 `.remember/`），版本元数据为
+  `0.2.0`，在独立 venv 中安装后 `omnihub explain --platform arxiv` 正常。
 - **真实网络**（2026-11-24）：
   - `search "retrieval augmented generation" --platform arxiv --limit 3` → 3 篇论文（标题、abs 链接、摘要）。
   - `search "diffusion model" --platform arxiv --param categories=cs.CV --param date_from=2026-01-01 --param sort=submitted` → 2026 年 cs.CV 结果。
@@ -33,6 +36,8 @@
 - **限制**：`read` 只返回元数据与摘要，不做 PDF 全文抽取；AI 总结与研究 idea
   生成属于调用方 Agent，不再是平台职责；无 e-print 的论文 `format=src` 返回
   `NOT_FOUND`；单次 `search` 最多 100 条（arXiv API 上限）。
+- **发布**：tag `v0.2.0`；PyPI `omnihub 0.2.0` 的 wheel（228,242 B）与 sdist
+  （253,736 B）已上传。
 
 ## 0.1.1（2026-10-26）
 
