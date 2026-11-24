@@ -39,6 +39,19 @@ M2 adaptations:
 
 No upstream copyright notices were removed.
 
+## arxiv-research-assistant
+
+- Upstream: `neardws/arxiv-research-assistant` (https://github.com/neardws/arxiv-research-assistant)
+- License: MIT, Copyright (c) 2025 neardws
+- Status: query building, paper fields and the download layout adapted for the
+  `arxiv` platform; no module copied wholesale
+
+Adapted:
+
+| Target | Source | Changes |
+|---|---|---|
+| `omnihub/platforms/arxiv/scripts/arxiv.py` | `src/arxiv_search.py` | kept the keyword search, arXiv category filters (`cat:` joined with `OR`) and `submittedDate:[...]` range, the paper field set (id, title, authors, abstract, categories, primary category, published/updated, PDF URL, comment, journal reference) and descending result order. Replaced the `arxiv` package with direct calls to the public export API through `ctx.http`, added id/URL parsing with version handling, `all:"term" AND ...` keyword building (upstream passed the raw string, which arXiv reads as `OR`), standard-library Atom parsing, and PDF/LaTeX e-print downloads through `ctx.http_bytes` with an `<id>.json` metadata sidecar. AI summarization, idea generation, pandas/Excel/Markdown reports and the local cache are not ported: summaries are the calling agent's job and the HTML/report layer is out of scope for a source adapter |
+
 ## union-search-skill
 
 - Upstream: `reference/union-search-skill`

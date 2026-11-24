@@ -14,8 +14,10 @@ M2 平台批次一（`github`、`v2ex`、`bilibili`）+ M3 有状态工具与按
 （`twitter`、`xueqiu`、`xiaohongshu`、`xiaoyuzhou`、`linkedin`，浏览器
 `browse` 复合动作）+ 工具型平台（`deepwiki` 公开 MCP、`notebooklm` 本地
 CLI）+ 微信公众号（`wechat`：Exa 搜索、Sogou 浏览器兜底、登录态浏览器
-读取）+ 知乎（`zhihu`：登录态浏览器搜索与问题/回答/专栏读取）。CLI 已支持 `platforms`、`doctor`、`explain`、`plugin`、
-`skill`、`check`、`cooldowns`、`search` 和 `read`。剩余平台、MCP 适配器详见
+读取）+ 知乎（`zhihu`：登录态浏览器搜索与问题/回答/专栏读取）+ arXiv
+（`arxiv`：论文检索、元数据/摘要读取、PDF 与 LaTeX 源码下载）。CLI 已支持
+`platforms`、`doctor`、`explain`、`plugin`、`skill`、`check`、`cooldowns`、
+`search`、`read` 和 `download`。剩余平台、MCP 适配器详见
 `docs/implementation.md`。
 
 ## 快速开始
@@ -69,6 +71,13 @@ python -m omnihub.cli read https://mp.weixin.qq.com/s/nN5HH8JGVH9IQvuM5m-bIw --t
 python -m omnihub.cli search "人工智能" --platform zhihu --limit 3
 python -m omnihub.cli read https://www.zhihu.com/question/2091313900331479158 --text
 python -m omnihub.cli read https://zhuanlan.zhihu.com/p/2097443010631955992 --text
+
+# arXiv 论文检索、读取与下载（文件默认落在 ./_raw/arxiv）
+python -m omnihub.cli search "retrieval augmented generation" --platform arxiv --limit 5 --text
+python -m omnihub.cli search "diffusion" --platform arxiv --param categories=cs.CV,cs.LG --param date_from=2026-01-01 --text
+python -m omnihub.cli read https://arxiv.org/abs/1706.03762 --platform arxiv --text
+python -m omnihub.cli download 1706.03762 --platform arxiv --format pdf --text
+python -m omnihub.cli download 1706.03762 --platform arxiv --format both --param output_dir=/tmp/papers --text
 
 # 工具型平台
 python -m omnihub.cli read facebook/react --platform deepwiki --text
@@ -127,7 +136,8 @@ CLI 的完整参数与错误码见
 默认优先级是 10，因此普通 `search` 默认走公共网页；站点平台（`github`
 100、`bilibili` 110、`v2ex` 120、`reddit` 130、`youtube` 140、`twitter`
 150、`xueqiu` 160、`xiaohongshu` 170、`xiaoyuzhou` 180、`linkedin` 190、
-`deepwiki` 200、`notebooklm` 210、`wechat` 220、`zhihu` 230、`rss` 240）通过 `--platform`，或
+`deepwiki` 200、`notebooklm` 210、`wechat` 220、`zhihu` 230、`rss` 240、
+`arxiv` 250）通过 `--platform`，或
 routing 里自定义的 `intents` 使用。`read` 按 URL 域名
 先选站点平台，再自动把 `web` 作为最后一个来源。
 
@@ -149,6 +159,13 @@ routing 里自定义的 `intents` 使用。`read` 按 URL 域名
   条目（标题、链接、作者、发布时间和正文纯文本）。feed 域名不固定，URL
   路由无法识别，需显式指定 `--platform rss`；条目正文只有摘要时，再把
   `url` 交给 `web` 平台读全文。
+- `arxiv`：`search` 走公开的 arXiv export API，普通关键词会转成
+  `all:"term" AND ...`，可用 `categories`（`cs.AI,cs.LG`）、`date_from` /
+  `date_to`、`sort`、`order`、`start` 过滤与分页；`read` 返回论文元数据、
+  分类、评论、PDF 链接和摘要；`download` 把 PDF 和/或 LaTeX 源码（外加一份
+  `.json` 元数据）写入 `$OMNIHUB_RAW_DIR/arxiv` 或 `./_raw/arxiv`，已存在
+  的文件默认复用，路径记录在 `raw.saved_files`。不需要 Key 或浏览器；平台
+  按 arXiv 的要求对 API 做了 `min_interval: 3` 的节流。
 - `twitter` / `xueqiu` / `xiaohongshu` / `linkedin` / `zhihu`：搜索与读取都通过
   kimi-webbridge 在用户已登录的真实浏览器里执行站点 JavaScript。平台目录
   只保存选择器与提取逻辑，`browse` 复合动作负责导航、等待选择器、登录/风控
@@ -191,7 +208,7 @@ routing 里自定义的 `intents` 使用。`read` 按 URL 域名
 
 ```
 omnihub/
-  cli.py                 # platforms / doctor / explain / check / cooldowns / search / read / transcribe
+  cli.py                 # platforms / doctor / explain / check / cooldowns / search / read / download / transcribe
   transcribe.py          # ffmpeg 压缩切片 + Groq/OpenAI Whisper 音频转写
   core/
     config.py            # 分层 routing 配置
@@ -232,6 +249,7 @@ omnihub/
   platforms/wechat/      # Exa/Sogou 搜索、移动 UA 浏览器读取公众号文章
   platforms/deepwiki/    # 公开 MCP 读取仓库 DeepWiki 文档
   platforms/notebooklm/  # 本地 notebooklm CLI：笔记本搜索与摘要
+  platforms/arxiv/       # arXiv API 检索、元数据/摘要读取、PDF/源码下载
   utils/                 # URL、文本脱敏、子进程环境（复用 Agent-Reach）
 ```
 
@@ -277,6 +295,12 @@ actions:
 平台级和来源级优先级互相独立。`first_success` 遇到空结果或非终态错误会
 继续下一个来源；`NEED_LOGIN`、`RATE_LIMITED`、`PLATFORM_BLOCKED`、
 `BAD_INPUT` 等终态错误会立即停止。
+
+`search` / `read` / `download` 都支持重复的 `--param NAME=VALUE`，用于传递
+平台专用参数（例如 arxiv 的 `categories`、`date_from`、`output_dir`）；
+参数清单以 `omnihub explain --platform <id>` 的 JSON 输出为准。未在 manifest
+里声明的参数会原样交给平台脚本，声明式来源不会使用它们，第三方平台可以据此
+自行扩展。
 
 可选来源用 `when: secret:NAME`、`when: tool:NAME`、
 `when: adapter:NAME` 或 `when: param:NAME=VALUE` 声明：条件不满足时记为

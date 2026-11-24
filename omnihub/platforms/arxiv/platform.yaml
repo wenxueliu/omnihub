@@ -1,0 +1,106 @@
+id: arxiv
+description: arXiv paper search, metadata/abstract reads, and PDF or LaTeX source downloads.
+version: 1
+level: default
+priority: 250
+capabilities: [http]
+
+check:
+  search: {query: "transformer", limit: 1}
+  read: {target: "https://arxiv.org/abs/1706.03762"}
+
+domains:
+  - arxiv.org
+  - www.arxiv.org
+  - export.arxiv.org
+
+requires:
+  adapters: [builtin]
+
+actions:
+  search:
+    params:
+      query:
+        type: str
+        required: true
+        description: "Keywords, a quoted phrase, or arXiv query syntax (all:/ti:/au:/cat: with AND, OR, ANDNOT)."
+      limit:
+        type: int
+        default: 10
+        minimum: 1
+        maximum: 100
+        description: Maximum number of papers (the API caps one call at 100).
+      start:
+        type: int
+        default: 0
+        minimum: 0
+        description: Result offset for pagination.
+      categories:
+        type: str
+        description: Comma-separated arXiv categories such as cs.AI,cs.LG or hep-th.
+      sort:
+        type: str
+        default: relevance
+        choices: [relevance, submitted, updated]
+        description: Sort by relevance, submission date, or last update.
+      order:
+        type: str
+        default: descending
+        choices: [descending, ascending]
+        description: Sort direction.
+      date_from:
+        type: str
+        description: Earliest submission date (YYYY-MM-DD or an ISO timestamp).
+      date_to:
+        type: str
+        description: Latest submission date (YYYY-MM-DD or an ISO timestamp).
+    sources:
+      - adapter: builtin
+        name: arxiv-api
+        call: search
+        script: scripts/arxiv.py
+        priority: 10
+        timeout: 30
+        min_interval: 3
+
+  read:
+    params:
+      target:
+        type: str
+        required: true
+        description: arXiv id (1706.03762, arXiv:1706.03762v7) or an arxiv.org abs/pdf/html URL.
+    sources:
+      - adapter: builtin
+        name: arxiv-api
+        call: read
+        script: scripts/arxiv.py
+        priority: 10
+        timeout: 30
+        min_interval: 3
+
+  download:
+    params:
+      target:
+        type: str
+        required: true
+        description: arXiv id or arxiv.org URL of the paper to download.
+      format:
+        type: str
+        default: pdf
+        choices: [pdf, src, both]
+        description: Download the PDF, the LaTeX source, or both.
+      force:
+        type: bool
+        default: false
+        description: Re-download even when the file already exists in the output directory.
+      output_dir:
+        type: str
+        description: Directory for the files (defaults to $OMNIHUB_RAW_DIR/arxiv or ./_raw/arxiv).
+    sources:
+      - adapter: builtin
+        name: arxiv-api
+        call: download
+        script: scripts/arxiv.py
+        priority: 10
+        timeout: 180
+        min_interval: 3

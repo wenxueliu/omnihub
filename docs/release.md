@@ -1,5 +1,38 @@
 # 发布记录
 
+## 未发布（2026-11-24）
+
+- **范围**：新增 `arxiv` 平台（`search` / `read` / `download`）、`omnihub download`
+  子命令与通用参数入口 `--param NAME=VALUE`；核心新增 `Context.http_bytes` 与
+  `RawResult.body`，让平台脚本可以原样保存二进制文件。
+
+### 变更
+
+| 位置 | 变更 |
+|---|---|
+| `platforms/arxiv/` | 新平台：`platform.yaml`（优先级 250）、`scripts/arxiv.py`、`SKILL.md`、`fixtures/search.xml` + `fixtures/paper.xml` |
+| `platforms/arxiv/scripts/arxiv.py` | 复用 arxiv-research-assistant 的查询构造（`cat:` 过滤、`submittedDate` 区间、关键词）与论文字段；改为标准库直接调用 export API，新增 id/URL 解析、Atom 解析、PDF/LaTeX 下载与 `<id>.json` 元数据 |
+| `adapters/base.py` | `RawResult.body` 保存原始字节；Context Protocol 增加 `http_bytes` |
+| `core/context.py` | 抽出 `_open` / `_raise_status`；新增 `http_bytes`，沿用同一套公网校验、重定向凭据丢弃与体积上限 |
+| `cli.py` | 新增 `download` 子命令（`--format`）；`search` / `read` / `download` 支持重复的 `--param NAME=VALUE` |
+| `tests/` | `test_arxiv_platform.py`（31 例）、`http_bytes` 用例、CLI `download`/`--param` 用例；`test_platform_skill.py` 的 CLI 白名单加入 `download` |
+
+### 验收
+
+- **离线**：`python -m pytest -q` → 498 passed。另有 2 个失败来自工作区中
+  **未跟踪**的 `omnihub/platforms/weread/` 目录：它没有 `platform.yaml`，
+  使「每个平台目录都要有 manifest 与平台版 SKILL.md」的两个全目录断言失败；
+  本次改动未触碰该目录，`git status` 也显示它是既有未跟踪内容。
+- **真实网络**（2026-11-24）：
+  - `search "retrieval augmented generation" --platform arxiv --limit 3` → 3 篇论文（标题、abs 链接、摘要）。
+  - `search "diffusion model" --platform arxiv --param categories=cs.CV --param date_from=2026-01-01 --param sort=submitted` → 2026 年 cs.CV 结果。
+  - `read https://arxiv.org/abs/1706.03762 --platform arxiv` → 作者、分类、Comment、PDF 链接与摘要。
+  - `download 1706.03762 --format both` → PDF 2,215,244 B + LaTeX 源码 1,150,988 B + JSON 元数据；再次执行复用已有 PDF（`reused: true`）。
+  - `check --platform arxiv --text` → `search` / `read` 均 `ok`。
+- **限制**：`read` 只返回元数据与摘要，不做 PDF 全文抽取；AI 总结与研究 idea
+  生成属于调用方 Agent，不再是平台职责；无 e-print 的论文 `format=src` 返回
+  `NOT_FOUND`；单次 `search` 最多 100 条（arXiv API 上限）。
+
 ## 0.1.1（2026-10-26）
 
 - **版本**：`0.1.1`（`pyproject.toml`、`omnihub.__version__`）

@@ -262,23 +262,25 @@ class Context:
         )
 
     # -- HTTP -----------------------------------------------------------
-    def http(
+    def _open(
         self,
         url: str,
         *,
-        method: str = "GET",
-        headers: Optional[Mapping[str, str]] = None,
-        data: Any = None,
-        timeout: Optional[float] = None,
-        max_bytes: Optional[int] = None,
-    ) -> RawResult:
+        method: str,
+        headers: Mapping[str, str],
+        data: Any,
+        timeout: float,
+    ) -> tuple[requests.Response, str]:
+        """Send one request and follow safe redirects.
+
+        Every hop is re-validated against the public-address policy and
+        credentials are dropped on a cross-origin jump. The caller owns the
+        returned response and must close it.
+        """
         current = ensure_public_url(url)
         ensure_public_resolution(current)
         verb = str(method or "GET").upper()
-        seconds = clamp_timeout(timeout, default=self.timeout)
-        cap = clamp_max_bytes(max_bytes, default=self.max_bytes)
-        request_headers = {"User-Agent": self.user_agent}
-        request_headers.update({str(key): str(value) for key, value in (headers or {}).items()})
+        request_headers = dict(headers)
         payload = data
         response: Optional[requests.Response] = None
 
@@ -289,12 +291,14 @@ class Context:
                     current,
                     headers=request_headers,
                     data=payload,
-                    timeout=seconds,
+                    timeout=timeout,
                     allow_redirects=False,
                     stream=True,
                 )
             except requests.Timeout:
-                raise OmniHubError(TIMEOUT, f"upstream did not answer within {seconds:g}s") from None
+                raise OmniHubError(
+                    TIMEOUT, f"upstream did not answer within {timeout:g}s"
+                ) from None
             except requests.RequestException as exc:
                 raise OmniHubError(UPSTREAM_BROKEN, f"network error: {exc}") from None
 
@@ -322,39 +326,67 @@ class Context:
             raise OmniHubError(UPSTREAM_BROKEN, "too many redirects")
 
         assert response is not None
+        return response, current
+
+    def _raise_status(self, response: requests.Response, status: int) -> None:
+        """Map a non-2xx status to the unified error code."""
+        if status >= 400:
+            body = self._read(response, 4096, strict=False)[0]
+            snippet = body.decode("utf-8", errors="replace").strip()[:300]
+            if status == 404:
+                raise OmniHubError(NOT_FOUND, f"HTTP 404: {snippet or 'not found'}")
+            if status == 429:
+                raise OmniHubError(
+                    RATE_LIMITED,
+                    "HTTP 429",
+                    retry_after_seconds=_retry_after_seconds(
+                        response.headers.get("Retry-After")
+                    ),
+                )
+            if status == 403 and (
+                response.headers.get("X-RateLimit-Remaining") == "0"
+                or response.headers.get("Retry-After")
+            ):
+                raise OmniHubError(
+                    RATE_LIMITED,
+                    "HTTP 403: rate limit",
+                    retry_after_seconds=_retry_after_seconds(
+                        response.headers.get("Retry-After")
+                    ),
+                )
+            # Transport-level 401/403 are retryable with another source.
+            # Login walls and captchas are recognized by tool adapters.
+            raise OmniHubError(UPSTREAM_BROKEN, f"HTTP {status}: {snippet or 'upstream error'}")
+        if 300 <= status < 400:
+            raise OmniHubError(
+                UPSTREAM_BROKEN, f"HTTP {status} without a usable Location header"
+            )
+
+    def http(
+        self,
+        url: str,
+        *,
+        method: str = "GET",
+        headers: Optional[Mapping[str, str]] = None,
+        data: Any = None,
+        timeout: Optional[float] = None,
+        max_bytes: Optional[int] = None,
+    ) -> RawResult:
+        seconds = clamp_timeout(timeout, default=self.timeout)
+        cap = clamp_max_bytes(max_bytes, default=self.max_bytes)
+        request_headers = {"User-Agent": self.user_agent}
+        request_headers.update({str(key): str(value) for key, value in (headers or {}).items()})
+
+        response, current = self._open(
+            url,
+            method=method,
+            headers=request_headers,
+            data=data,
+            timeout=seconds,
+        )
         with response:
             status = response.status_code
-            if status >= 400:
-                body = self._read(response, 4096, strict=False)[0]
-                snippet = body.decode("utf-8", errors="replace").strip()[:300]
-                if status == 404:
-                    raise OmniHubError(NOT_FOUND, f"HTTP 404: {snippet or 'not found'}")
-                if status == 429:
-                    raise OmniHubError(
-                        RATE_LIMITED,
-                        "HTTP 429",
-                        retry_after_seconds=_retry_after_seconds(
-                            response.headers.get("Retry-After")
-                        ),
-                    )
-                if status == 403 and (
-                    response.headers.get("X-RateLimit-Remaining") == "0"
-                    or response.headers.get("Retry-After")
-                ):
-                    raise OmniHubError(
-                        RATE_LIMITED,
-                        "HTTP 403: rate limit",
-                        retry_after_seconds=_retry_after_seconds(
-                            response.headers.get("Retry-After")
-                        ),
-                    )
-                # Transport-level 401/403 are retryable with another source.
-                # Login walls and captchas are recognized by tool adapters.
-                raise OmniHubError(UPSTREAM_BROKEN, f"HTTP {status}: {snippet or 'upstream error'}")
-            if 300 <= status < 400:
-                raise OmniHubError(
-                    UPSTREAM_BROKEN, f"HTTP {status} without a usable Location header"
-                )
+            self._raise_status(response, status)
 
             raw_body, truncated = self._read(response, cap, strict=True)
             content_type = response.headers.get("Content-Type", "")
@@ -375,6 +407,53 @@ class Context:
                 data=parsed,
                 text=text,
                 content_type=content_type,
+                meta={
+                    "url": current,
+                    "status": status,
+                    "bytes": len(raw_body),
+                    "truncated": truncated,
+                },
+            )
+
+    def http_bytes(
+        self,
+        url: str,
+        *,
+        method: str = "GET",
+        headers: Optional[Mapping[str, str]] = None,
+        data: Any = None,
+        timeout: Optional[float] = None,
+        max_bytes: Optional[int] = None,
+    ) -> RawResult:
+        """Fetch a binary body (PDF, archive) without decoding it.
+
+        Same public-only policy, redirect handling and size cap as ``http``;
+        the difference is that ``text`` stays ``None`` and the exact bytes are
+        returned in ``RawResult.body`` so a platform can write the file
+        unchanged.
+        """
+        seconds = clamp_timeout(timeout, default=self.timeout)
+        cap = clamp_max_bytes(max_bytes, default=self.max_bytes)
+        request_headers = {"User-Agent": self.user_agent}
+        request_headers.update({str(key): str(value) for key, value in (headers or {}).items()})
+
+        response, current = self._open(
+            url,
+            method=method,
+            headers=request_headers,
+            data=data,
+            timeout=seconds,
+        )
+        with response:
+            status = response.status_code
+            self._raise_status(response, status)
+
+            raw_body, truncated = self._read(response, cap, strict=True)
+            return RawResult(
+                ok=True,
+                text=None,
+                body=raw_body,
+                content_type=response.headers.get("Content-Type", ""),
                 meta={
                     "url": current,
                     "status": status,

@@ -1,0 +1,71 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<feed xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/" xmlns:arxiv="http://arxiv.org/schemas/atom" xmlns="http://www.w3.org/2005/Atom">
+  <id>https://arxiv.org/api/9+jaDSTl9zJaRjb+QdLif8ldD8c</id>
+  <title>arXiv Query: search_query=all:"large language model"&amp;id_list=&amp;start=0&amp;max_results=2</title>
+  <updated>2026-11-23T17:34:02Z</updated>
+  <link href="https://arxiv.org/api/query?search_query=all:%22large+language+model%22&amp;start=0&amp;max_results=2&amp;id_list=" type="application/atom+xml"/>
+  <opensearch:itemsPerPage>2</opensearch:itemsPerPage>
+  <opensearch:totalResults>82685</opensearch:totalResults>
+  <opensearch:startIndex>0</opensearch:startIndex>
+  <entry>
+    <id>http://arxiv.org/abs/2312.10793v3</id>
+    <title>Demystifying Instruction Mixing for Fine-tuning Large Language Models</title>
+    <updated>2024-02-18T17:13:36Z</updated>
+    <link href="https://arxiv.org/abs/2312.10793v3" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2312.10793v3" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Instruction tuning significantly enhances the performance of large language models (LLMs) across various tasks. However, the procedure to optimizing the mixing of instruction datasets for LLM fine-tuning is still poorly understood. This study categorizes instructions into three primary types: NLP downstream tasks, coding, and general chat. We explore the effects of instruction tuning on different combinations of datasets on LLM performance, and find that certain instruction types are more advantageous for specific applications but can negatively impact other areas. This work provides insights into instruction mixtures, laying the foundations for future research.</summary>
+    <category term="cs.CL" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2023-12-17T18:44:26Z</published>
+    <arxiv:comment>Instruction Tuning, Large Language Model, Alignment</arxiv:comment>
+    <arxiv:primary_category term="cs.CL"/>
+    <author>
+      <name>Renxi Wang</name>
+    </author>
+    <author>
+      <name>Haonan Li</name>
+    </author>
+    <author>
+      <name>Minghao Wu</name>
+    </author>
+    <author>
+      <name>Yuxia Wang</name>
+    </author>
+    <author>
+      <name>Xudong Han</name>
+    </author>
+    <author>
+      <name>Chiyu Zhang</name>
+    </author>
+    <author>
+      <name>Timothy Baldwin</name>
+    </author>
+  </entry>
+<entry>
+    <id>http://arxiv.org/abs/2402.11651v2</id>
+    <title>Learning From Failure: Integrating Negative Examples when Fine-tuning Large Language Models as Agents</title>
+    <updated>2024-04-16T11:41:13Z</updated>
+    <link href="https://arxiv.org/abs/2402.11651v2" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2402.11651v2" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Large language models (LLMs) have achieved success in acting as agents, which interact with environments through tools such as search engines. However, LLMs are optimized for language generation instead of tool use during training or alignment, limiting their effectiveness as agents. To resolve this problem, previous work has first collected interaction trajectories between LLMs and environments, using only trajectories that successfully finished the task to fine-tune smaller models, making fine-tuning data scarce and acquiring it both difficult and costly. Discarding failed trajectories also leads to significant wastage of data and resources and limits the possible optimization paths during fine-tuning. In this paper, we argue that unsuccessful trajectories offer valuable insights, and LLMs can learn from these trajectories through appropriate quality control and fine-tuning strategies. By simply adding a prefix or suffix that tells the model whether to generate a successful trajectory during training, we improve model performance by a large margin on mathematical reasoning, multi-hop question answering, and strategic question answering tasks. We further analyze the inference results and find that our method provides a better trade-off between valuable information and errors in unsuccessful trajectories. To our knowledge, we are the first to demonstrate the value of negative trajectories and their application in agent-tunning scenarios. Our findings offer guidance for developing better agent-tuning methods and low-resource data usage techniques.</summary>
+    <category term="cs.CL" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2024-02-18T17:10:07Z</published>
+    <arxiv:comment>Agent, LLM, Large Language Model</arxiv:comment>
+    <arxiv:primary_category term="cs.CL"/>
+    <author>
+      <name>Renxi Wang</name>
+    </author>
+    <author>
+      <name>Haonan Li</name>
+    </author>
+    <author>
+      <name>Xudong Han</name>
+    </author>
+    <author>
+      <name>Yixuan Zhang</name>
+    </author>
+    <author>
+      <name>Timothy Baldwin</name>
+    </author>
+  </entry>
+</feed>

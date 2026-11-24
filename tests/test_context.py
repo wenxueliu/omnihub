@@ -11,6 +11,7 @@ from omnihub.core.context import CommandFailed, Context
 from omnihub.core.result import (
     BAD_INPUT,
     NEED_SETUP,
+    NOT_FOUND,
     RATE_LIMITED,
     TIMEOUT,
     UPSTREAM_BROKEN,
@@ -357,3 +358,57 @@ def test_literal_public_ip_needs_no_dns(monkeypatch):
     monkeypatch.setattr("omnihub.core.policy.socket.getaddrinfo", explode)
     monkeypatch.setattr("omnihub.core.context.requests.request", fake_request)
     assert Context().http("https://93.184.216.34/").text == "ok"
+
+
+def test_http_bytes_keeps_binary_bodies_undecoded(monkeypatch):
+    payload = b"%PDF-1.5\n\x00\x01\x02binary"
+
+    def fake_request(method, url, **kwargs):
+        return FakeResponse(headers={"Content-Type": "application/pdf"}, body=payload)
+
+    monkeypatch.setattr("omnihub.core.context.requests.request", fake_request)
+    result = Context().http_bytes("https://arxiv.org/pdf/1706.03762")
+    assert result.body == payload
+    assert result.text is None
+    assert result.data is None
+    assert result.content_type == "application/pdf"
+    assert result.meta["bytes"] == len(payload)
+
+
+def test_http_bytes_follows_redirects_and_maps_http_errors(monkeypatch):
+    seen = []
+
+    def fake_request(method, url, **kwargs):
+        seen.append(url)
+        if len(seen) == 1:
+            return FakeResponse(302, headers={"Location": "https://export.arxiv.org/pdf/1"})
+        return FakeResponse(200, headers={"Content-Type": "application/pdf"}, body=b"%PDF-1")
+
+    monkeypatch.setattr("omnihub.core.context.requests.request", fake_request)
+    result = Context().http_bytes("https://arxiv.org/pdf/1")
+    assert result.body == b"%PDF-1"
+    assert result.meta["url"] == "https://export.arxiv.org/pdf/1"
+    assert seen == ["https://arxiv.org/pdf/1", "https://export.arxiv.org/pdf/1"]
+
+    monkeypatch.setattr(
+        "omnihub.core.context.requests.request",
+        lambda *args, **kwargs: FakeResponse(404, body=b"missing"),
+    )
+    with pytest.raises(OmniHubError) as info:
+        Context().http_bytes("https://arxiv.org/pdf/missing")
+    assert info.value.code == NOT_FOUND
+
+
+def test_http_bytes_rejects_private_targets_and_oversized_bodies(monkeypatch):
+    with pytest.raises(OmniHubError) as info:
+        Context().http_bytes("http://127.0.0.1/secret.pdf")
+    assert info.value.code == BAD_INPUT
+
+    monkeypatch.setattr(
+        "omnihub.core.context.requests.request",
+        lambda *args, **kwargs: FakeResponse(headers={"Content-Type": "application/pdf"}, body=b"x" * 100),
+    )
+    with pytest.raises(OmniHubError) as info:
+        Context().http_bytes("https://arxiv.org/pdf/big", max_bytes=10)
+    assert info.value.code == UPSTREAM_BROKEN
+    assert "max" in info.value.message.lower() or "limit" in info.value.message.lower()

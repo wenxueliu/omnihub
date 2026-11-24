@@ -77,13 +77,19 @@ class ToolCall:
 
 @dataclass
 class RawResult:
-    """Unparsed adapter output. ``data`` is set for structured transports."""
+    """Unparsed adapter output. ``data`` is set for structured transports.
+
+    ``body`` keeps the exact response bytes for binary downloads (PDFs,
+    archives); ``text`` is ``None`` for those results so a lossy decode can
+    never be mistaken for the file content.
+    """
 
     ok: bool = True
     data: Any = None
     text: Optional[str] = None
     content_type: str = "application/json"
     meta: dict[str, Any] = field(default_factory=dict)
+    body: Optional[bytes] = None
 
 
 @dataclass
@@ -113,6 +119,18 @@ class Context(Protocol):
         ...
 
     def http(
+        self,
+        url: str,
+        *,
+        method: str = "GET",
+        headers: Optional[Mapping[str, str]] = None,
+        data: Any = None,
+        timeout: Optional[float] = None,
+        max_bytes: Optional[int] = None,
+    ) -> RawResult:
+        ...
+
+    def http_bytes(
         self,
         url: str,
         *,

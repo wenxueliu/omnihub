@@ -53,8 +53,8 @@ manifest + 共享执行核心”。一个平台就是一个目录：删掉目录
 
 ### 1.4 行为差异
 
-- CLI 是子命令式：`search` / `read` / `check` / `cooldowns` / `platforms` /
-  `doctor` / `explain` / `plugin` / `skill`；旧式
+- CLI 是子命令式：`search` / `read` / `download` / `check` / `cooldowns` /
+  `platforms` / `doctor` / `explain` / `plugin` / `skill`；旧式
   `agent-reach <channel> <action>` 不在本仓库提供，需要兼容层时在调用方包一层。
 - 输出 envelope 保持 `schema_version: 1`；新增字段只做向后兼容扩展
   （如 `error.retry_after_seconds`、`attempts[].retry_after_seconds`）。
@@ -140,6 +140,8 @@ python -m omnihub.cli check --dry-run --text
 python -m omnihub.cli check --platform <id> --text
 python -m omnihub.cli search "<query>" --platform <id> --limit 3 --text
 python -m omnihub.cli read "<url>" --platform <id> --text
+# 仅当平台声明了 download 动作
+python -m omnihub.cli download "<id-or-url>" --platform <id> --text
 ```
 
 新平台合入前至少满足：
@@ -153,6 +155,7 @@ python -m omnihub.cli read "<url>" --platform <id> --text
       `cooldowns reset --platform <id>`）；确有短时凭据的读取可只声明
       `check.search` 并在文档说明原因
 - [ ] 至少一个 search fixture 与一个 read fixture
+- [ ] 声明 `download` 的平台写清输出目录、覆盖/复用规则与 `raw.saved_files`
 - [ ] 删除目录后其余平台的测试仍然通过
 
 ## 5. 登录/浏览器依赖平台的迁移结论（2026-10-25 更新）

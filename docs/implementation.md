@@ -59,7 +59,7 @@ Agent-Reach 目前是“一个平台一个 Python 类”的硬编码模型：
 Agent
   │
   ▼
-omnihub search / read / platforms / explain
+omnihub search / read / download / platforms / explain
   │
   ▼
 Router（平台优先级 + intent 配置）
@@ -163,6 +163,9 @@ class Platform(Protocol):
 - 声明式平台由核心根据 `platform.yaml` 自动生成这三个方法。
 - 复杂平台在目录内提供同名 Python 模块，核心优先使用。
 - `parse` 必须可独立测试（输入 fixture，输出 Item）。
+- 需要落盘的动作（如 `download`）由平台脚本自己写文件，并把路径放进 item 的
+  `raw.saved_files`；核心不管理文件系统，也不清理旧文件。二进制内容走
+  `ctx.http_bytes`，避免响应被文本解码破坏。
 
 ### 4.5 Adapter Protocol
 

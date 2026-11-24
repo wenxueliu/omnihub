@@ -17,6 +17,7 @@ CLI_COMMANDS = {
     "skill",
     "search",
     "read",
+    "download",
     "transcribe",
 }
 

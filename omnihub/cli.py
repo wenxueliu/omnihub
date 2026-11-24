@@ -646,7 +646,7 @@ def _result_text(payload: dict) -> None:
     if not items:
         print("(no results)")
         return
-    full_text = payload.get("action") in {"read", "transcribe"}
+    full_text = payload.get("action") in {"read", "transcribe", "download"}
     for item in items:
         print(item.get("title") or "(untitled)")
         if item.get("url"):
@@ -717,6 +717,26 @@ def _prepare_action(
     return registry, routing, 0
 
 
+def _param_overrides(
+    args: argparse.Namespace, action: str
+) -> tuple[Optional[dict], Optional[int]]:
+    """Parse repeatable ``--param NAME=VALUE`` platform-specific parameters."""
+    overrides: dict[str, Any] = {}
+    for entry in getattr(args, "param", None) or ():
+        name, separator, value = str(entry).partition("=")
+        name = name.strip()
+        if not separator or not name:
+            return None, _action_error(
+                action,
+                BAD_INPUT,
+                f"--param expects NAME=VALUE, got {entry!r}",
+                hint="See `omnihub explain --platform <id>` for the parameter names.",
+                text=args.text,
+            )
+        overrides[name] = value
+    return overrides, None
+
+
 def _exit_code(payload: dict) -> int:
     if payload.get("ok"):
         return 0
@@ -744,7 +764,11 @@ def _cmd_search(args: argparse.Namespace) -> int:
     context, error_code = _make_context(args)
     if context is None:
         return int(error_code)
-    params = {"query": args.query}
+    overrides, error = _param_overrides(args, "search")
+    if error is not None:
+        return error
+    params = dict(overrides or {})
+    params["query"] = args.query
     if args.limit is not None:
         params["limit"] = args.limit
     if getattr(args, "engine", None):
@@ -784,11 +808,44 @@ def _cmd_read(args: argparse.Namespace) -> int:
     context, error_code = _make_context(args)
     if context is None:
         return int(error_code)
+    overrides, error = _param_overrides(args, "read")
+    if error is not None:
+        return error
+    params = dict(overrides or {})
+    params["target"] = args.target
     payload = run_action(
         registry,
         routing,
         action="read",
-        params={"target": args.target},
+        params=params,
+        ctx=context,
+        platform=args.platform,
+        url=args.target,
+        mode=args.mode,
+    )
+    _emit(payload, text=args.text, render_text=_result_text)
+    return _exit_code(payload)
+
+
+def _cmd_download(args: argparse.Namespace) -> int:
+    registry, routing, code = _prepare_action(args, "download")
+    if registry is None or routing is None:
+        return code
+    context, error_code = _make_context(args)
+    if context is None:
+        return int(error_code)
+    overrides, error = _param_overrides(args, "download")
+    if error is not None:
+        return error
+    params = dict(overrides or {})
+    params["target"] = args.target
+    if args.format:
+        params["format"] = args.format
+    payload = run_action(
+        registry,
+        routing,
+        action="download",
+        params=params,
         ctx=context,
         platform=args.platform,
         url=args.target,
@@ -828,7 +885,9 @@ def _cmd_transcribe(args: argparse.Namespace) -> int:
     return _exit_code(payload)
 
 
-def _add_action_args(parser: argparse.ArgumentParser, *, search: bool) -> None:
+def _add_action_args(
+    parser: argparse.ArgumentParser, *, search: bool, platform_params: bool = False
+) -> None:
     _add_discovery_args(parser)
     parser.add_argument("--platform", help="Force one platform id.")
     if search:
@@ -848,6 +907,14 @@ def _add_action_args(parser: argparse.ArgumentParser, *, search: bool) -> None:
     parser.add_argument(
         "--text", action="store_true", help="Human-readable output instead of JSON."
     )
+    if platform_params:
+        parser.add_argument(
+            "--param",
+            action="append",
+            metavar="NAME=VALUE",
+            help="Platform-specific parameter, repeatable (see "
+            "`omnihub explain --platform <id>`).",
+        )
 
 
 def _add_discovery_args(parser: argparse.ArgumentParser) -> None:
@@ -1029,15 +1096,26 @@ def build_parser() -> argparse.ArgumentParser:
         help="Web search backend (web platform): auto tries exa, then bing, "
         "then google.",
     )
-    _add_action_args(search, search=True)
+    _add_action_args(search, search=True, platform_params=True)
     search.set_defaults(func=_cmd_search)
 
     read = subparsers.add_parser(
         "read", help="Read a page or item through the selected platform(s)."
     )
     read.add_argument("target", help="Public URL or platform-specific identifier.")
-    _add_action_args(read, search=False)
+    _add_action_args(read, search=False, platform_params=True)
     read.set_defaults(func=_cmd_read)
+
+    download = subparsers.add_parser(
+        "download",
+        help="Download files (for example an arXiv PDF or LaTeX source).",
+    )
+    download.add_argument("target", help="Public URL or platform-specific identifier.")
+    download.add_argument(
+        "--format", help="Platform-specific format, e.g. pdf, src or both for arxiv."
+    )
+    _add_action_args(download, search=False, platform_params=True)
+    download.set_defaults(func=_cmd_download)
 
     transcribe = subparsers.add_parser(
         "transcribe",
