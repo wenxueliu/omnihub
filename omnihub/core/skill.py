@@ -96,14 +96,45 @@ def render_skill(registry: Registry, *, cli: str = _CLI) -> str:
         "humans. `search --enrich N` reads the first N short results and "
         "reports failures in `meta.enrich_errors`.",
         "",
-        "## Platforms",
-        "",
-        "Lower priority numbers are tried first; `--platform` narrows to one "
-        "platform and URLs are routed by their declared domains.",
-        "",
-        "| platform | priority | actions | domains | description |",
-        "|---|---|---|---|---|",
     ]
+    chat_ids = [platform.id for platform in platforms if "chat" in platform.actions]
+    if chat_ids:
+        lines.extend(
+            [
+                "## Chat",
+                "",
+                "`chat` sends one prompt to a model's browser session and returns "
+                "the answer. Every call starts a new conversation unless you "
+                "continue the printed conversation URL or a named `--session`.",
+                "",
+                "```bash",
+                f'{cli} chat "prompt" --platform {chat_ids[0]} --text',
+                f'{cli} chat "follow-up" --platform {chat_ids[0]} '
+                "--conversation \"https://chatgpt.com/c/...\" --text",
+                f'{cli} chat "prompt" --platform {chat_ids[0]} '
+                "--session design-review --text",
+                f'{cli} chat "restart" --platform {chat_ids[0]} '
+                "--session design-review --new --text",
+                f"{cli} chat --list",
+                f"{cli} chat --forget design-review",
+                "```",
+                "",
+                "The answer item's `url` is the conversation URL; "
+                "`meta.chat.session_error` explains why a session was not saved.",
+                "",
+            ]
+        )
+    lines.extend(
+        [
+            "## Platforms",
+            "",
+            "Lower priority numbers are tried first; `--platform` narrows to one "
+            "platform and URLs are routed by their declared domains.",
+            "",
+            "| platform | priority | actions | domains | description |",
+            "|---|---|---|---|---|",
+        ]
+    )
     for platform in platforms:
         actions = ", ".join(sorted(platform.actions))
         domains = ", ".join(platform.domains) or "-"

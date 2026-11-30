@@ -17,7 +17,7 @@ CLI）+ 微信公众号（`wechat`：Exa 搜索、Sogou 浏览器兜底、登录
 读取）+ 知乎（`zhihu`：登录态浏览器搜索与问题/回答/专栏读取）+ arXiv
 （`arxiv`：论文检索、元数据/摘要读取、PDF 与 LaTeX 源码下载）。CLI 已支持
 `platforms`、`doctor`、`explain`、`plugin`、`skill`、`check`、`cooldowns`、
-`search`、`read` 和 `download`。剩余平台、MCP 适配器详见
+`search`、`read`、`download` 和 `chat`。剩余平台、MCP 适配器详见
 `docs/implementation.md`。
 
 ## 快速开始
@@ -71,6 +71,19 @@ python -m omnihub.cli read https://mp.weixin.qq.com/s/nN5HH8JGVH9IQvuM5m-bIw --t
 python -m omnihub.cli search "人工智能" --platform zhihu --limit 3
 python -m omnihub.cli read https://www.zhihu.com/question/2091313900331479158 --text
 python -m omnihub.cli read https://zhuanlan.zhihu.com/p/2097443010631955992 --text
+
+# 对话平台（需要本机 kimi-webbridge daemon 与浏览器登录）
+# 默认每次新建对话；结果 item 的 url 就是后续可复用的会话地址
+python -m omnihub.cli chat "用三句话解释 RAG" --platform deepseek --text
+python -m omnihub.cli chat "继续展开第二点" --platform deepseek --conversation "https://chat.deepseek.com/a/chat/s/xxxxxxxx" --text
+python -m omnihub.cli chat "智谱清言怎么看？" --platform glm --text
+
+# 命名会话：第一次创建，之后同一个名字自动续聊；--new 重新开一个
+python -m omnihub.cli chat "评审这份架构方案" --platform chatgpt --session design-review --text
+python -m omnihub.cli chat "那数据库层呢？" --platform chatgpt --session design-review --text
+python -m omnihub.cli chat "换个话题" --platform chatgpt --session design-review --new --text
+python -m omnihub.cli chat --list
+python -m omnihub.cli chat --forget design-review
 
 # arXiv 论文检索、读取与下载（文件默认落在 ./_raw/arxiv）
 python -m omnihub.cli search "retrieval augmented generation" --platform arxiv --limit 5 --text
@@ -139,7 +152,10 @@ CLI 的完整参数与错误码见
 `deepwiki` 200、`notebooklm` 210、`wechat` 220、`zhihu` 230、`rss` 240、
 `arxiv` 250）通过 `--platform`，或
 routing 里自定义的 `intents` 使用。`read` 按 URL 域名
-先选站点平台，再自动把 `web` 作为最后一个来源。
+先选站点平台，再自动把 `web` 作为最后一个来源。对话平台
+（`chatgpt` 300、`deepseek` 310、`gemini` 320、`glm` 330）只声明 `chat`，
+因此不会参与 `search` / `read` 的默认路由，必须用 `--platform`（或已有
+会话）选中。
 
 - `github`：REST 搜索仓库；读取仓库（含 README）、issue、PR。设置
   `GITHUB_TOKEN` 或 `GH_TOKEN` 可提高限额并访问私有仓库。
@@ -175,9 +191,10 @@ routing 里自定义的 `intents` 使用。`read` 按 URL 域名
   `zhihu.com/question/<id>/answer/<id>`（只返回指定回答）和
   `zhuanlan.zhihu.com/p/<id>` 专栏文章；配置 `JINA_API_KEY` 时，`read`
   优先走 `https://r.jina.ai`，失败再回退浏览器。
-- **标签页生命周期**：每次 `read` / `browse` 使用独立 session，结束后（成功、
-  失败或超时）都会关闭该 session 的全部标签页；并发查询不会互相关闭对方的
-  标签，超时恢复也只接管 `omnihub:` 分组内的标签，不会动用户自己打开的页面。
+- **标签页生命周期**：每次 `read` / `browse` / `chat` 使用独立 session，结束后
+  （成功、失败或超时）都会关闭该 session 的全部标签页；并发查询不会互相关闭
+  对方的标签，超时恢复也只接管 `omnihub:` 分组内的标签，不会动用户自己打开
+  的页面。`chat` 的会话延续不依赖标签页常驻：下一次用会话 URL 重新打开即可。
 - `xiaoyuzhou`：Exa `site:xiaoyuzhoufm.com` 搜索；读取优先 Jina，daemon
   可用时用真实浏览器兜底，最后再走 Exa fetch。`transcribe` 从单集页面
   提取公开音频地址，经 ffmpeg 压缩切片后调用 Whisper 兼容接口（Groq /
@@ -198,6 +215,22 @@ routing 里自定义的 `intents` 使用。`read` 按 URL 域名
   `read_wiki_contents`，无需 Node 或 API Key；接受 `owner/repo`、GitHub
   仓库 URL 或 deepwiki.com URL。未索引的仓库返回 `NOT_FOUND` 并提示先在
   deepwiki.com 打开一次。
+- `chatgpt` / `deepseek` / `gemini` / `glm`：每个模型一个对话平台，只声明 `chat`
+  动作：把一条 prompt 注入用户已登录的真实浏览器、提交、等待流式输出稳定，
+  返回最新一条 assistant 回答。默认每次新建对话；结果 item 的 `url` 是会话
+  地址，可用 `--conversation URL` 继续，或用 `--session NAME` 让同一个名字
+  自动续聊（`--new` 重开）。命名会话保存在
+  `~/.omnihub/state/chat_sessions.json`（`OMNIHUB_STATE_DIR` 可改写，0600），
+  只存平台 id、会话 URL/id、轮次和时间戳，不存 prompt 或回答。`--list` /
+  `--forget` 管理会话，`--prompt-file` 读取长 prompt。daemon 不可用时平台
+  记为 `degraded`；登录墙、验证码、限流和超时会分别映射为
+  `NEED_LOGIN`、`PLATFORM_BLOCKED`、`RATE_LIMITED`、`TIMEOUT`。
+  `glm` 默认打开 `https://chatglm.cn/miniapp/home?lang=zh`（当前 AgentMore
+  构建会跳到 `https://chatglm.cn/?lang=zh`），会话地址形如
+  `/chat/general/<chat_id>` 或 `/chat/<claw_id>/<chat_id>`；编辑器是
+  `.chat-textarea textarea`，生成中用 `button.send-button--stop` 判断。
+  这是 OmniHub 里唯一的“写”动作：它会真的发送消息，不替用户登录，也
+  不做多模型编排——需要多个模型时按平台分别调用。
 - `notebooklm`：搜索与读取本机 Google NotebookLM。`search` 用
   `notebooklm list --json` 列出并按标题过滤，`read` 用
   `notebooklm summary --json --topics` 返回摘要和建议问题。需要本机安装
@@ -208,10 +241,11 @@ routing 里自定义的 `intents` 使用。`read` 按 URL 域名
 
 ```
 omnihub/
-  cli.py                 # platforms / doctor / explain / check / cooldowns / search / read / download / transcribe
+  cli.py                 # platforms / doctor / explain / check / cooldowns / search / read / download / transcribe / chat
   transcribe.py          # ffmpeg 压缩切片 + Groq/OpenAI Whisper 音频转写
   core/
     config.py            # 分层 routing 配置
+    chat_sessions.py     # chat --session 的命名会话账本（0600，原子写）
     context.py           # 子进程、HTTP、secret；超时/输出上限
     doctor.py            # 工具/适配器/凭据/登录态体检（不联网）
     normalize.py         # item 归一、URL 规范化、聚合去重
@@ -229,7 +263,7 @@ omnihub/
     base.py              # Adapter / ToolCall / RawResult 协议
     builtin.py           # 平台目录内可信 Python hooks
     http.py / cli.py / opencli.py
-    daemon.py            # kimi-webbridge：/status、session、cursor 分页、browse 站点脚本
+    daemon.py            # kimi-webbridge：/status、session、cursor 分页、browse 站点脚本、chat 交互
   parse/
     generic.py           # JSON / YAML / OpenCLI / text 解析链
     web.py               # 共享 Exa / Jina / Bing 解析器
@@ -250,6 +284,10 @@ omnihub/
   platforms/deepwiki/    # 公开 MCP 读取仓库 DeepWiki 文档
   platforms/notebooklm/  # 本地 notebooklm CLI：笔记本搜索与摘要
   platforms/arxiv/       # arXiv API 检索、元数据/摘要读取、PDF/源码下载
+  platforms/chatgpt/     # ChatGPT 对话（daemon chat：新建/续聊）
+  platforms/deepseek/    # DeepSeek 对话（daemon chat：新建/续聊）
+  platforms/gemini/      # Gemini 对话（daemon chat：新建/续聊）
+  platforms/glm/         # 智谱 GLM/ChatGLM 对话（daemon chat：新建/续聊）
   utils/                 # URL、文本脱敏、子进程环境（复用 Agent-Reach）
 ```
 

@@ -1,0 +1,68 @@
+id: chatgpt
+description: ChatGPT chat through the user's logged-in browser (new or continued conversations).
+version: 1
+level: optional
+priority: 300
+capabilities: [browser]
+
+domains:
+  - chatgpt.com
+  - chat.openai.com
+
+requires:
+  adapters: []
+
+actions:
+  chat:
+    params:
+      prompt:
+        type: str
+        required: true
+        description: Message to send to ChatGPT.
+      url:
+        type: str
+        format: url
+        default: "https://chatgpt.com/"
+        description: New-chat URL by default; pass a conversation URL to continue it.
+      stable_seconds:
+        type: float
+        default: 8
+        minimum: 1
+        maximum: 60
+        description: Consider the answer finished after this long without new text.
+      max_wait_seconds:
+        type: float
+        default: 180
+        minimum: 10
+        maximum: 600
+        description: How long to wait for an answer before timing out.
+    sources:
+      - adapter: daemon
+        name: kimi-browser
+        when: adapter:daemon
+        call: chat
+        args:
+          url: "${url}"
+          prompt: "${prompt}"
+          editor: "#prompt-textarea"
+          response: "[data-message-author-role='assistant']"
+          injection: paste
+          send: "button[data-testid='send-button'], #composer-submit-button"
+          busy: "button[data-testid='stop-button']"
+          wait_ms: 20000
+          stable_seconds: "${stable_seconds}"
+          max_wait_seconds: "${max_wait_seconds}"
+          new_tab: true
+          group_title: "omnihub: chatgpt"
+          login_url:
+            - "/auth/login"
+            - "auth0.openai.com"
+          login_text: "please log in|log in to continue|sign up to continue"
+          blocked_text: "verify you are human|unusual activity|just a moment"
+          rate_limit_text: "reached the limit|usage limit|rate limit|too many requests"
+          conversation_pattern: "/c/([0-9a-fA-F-]{8,})"
+        parse:
+          - daemon_chat
+        priority: 10
+        timeout: 90
+        min_interval: 2

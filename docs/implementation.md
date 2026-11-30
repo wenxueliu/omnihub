@@ -33,7 +33,8 @@ Agent-Reach 目前是“一个平台一个 Python 类”的硬编码模型：
 
 - 不把 YAML 做成图灵完备的脚本语言。
 - 不在首版重写全部平台；按平台逐个迁移。
-- 不引入新的写操作（发帖、评论、点赞、私信）。
+- 不引入新的写操作（发帖、评论、点赞、私信）。首版保持只读；后续的
+  `chat` 对话平台是唯一例外，单独评估（见第 19 节）。
 - 不改变“默认免 Key、只读、不替用户登录”的产品原则。
 
 ---
@@ -1239,3 +1240,50 @@ M0–M4 已全部落地；M5 的 `check` live 回归、统一限流/冷却、冷
   来源确认结论保留在 `docs/migration.md` 第 5 节。
 - 已声明但未实现的 `mcp` / `browser` 适配器。当前浏览器能力由 `daemon`
   的 `browse` 复合动作提供，不需要单独的 `browser` 适配器。
+
+---
+
+## 19. 对话平台扩展（`chatgpt` / `deepseek` / `gemini` / `glm`）
+
+在只读平台之外，新增四个**对话平台**，每个模型一个独立目录。DOM 注入/
+提取策略参考本机 `multi-agent-consultation` skill 的经验（ProseMirror paste、
+React textarea native setter、rich-textarea 双轨），但不复用它的 debate
+编排、预算、working set 或状态机：OmniHub 只提供“发一条、取一条”的平台能力。
+
+```
+platforms/chatgpt/platform.yaml
+platforms/deepseek/platform.yaml
+platforms/gemini/platform.yaml
+platforms/glm/platform.yaml
+```
+
+它们只声明 `chat` 动作，不参与 `search` / `read` 的默认路由。设计约束：
+
+| 约束 | 实现 |
+|---|---|
+| 平台即删除边界 | 选择器、默认新对话 URL、会话 URL 正则、诊断文本全部在各自的 `platform.yaml` |
+| 不含多模型编排 | 每次调用只发一条 prompt、取一条回答；对比/debate 由 Agent 或上层决定 |
+| 新建与复用 | 默认用平台的新对话 URL；复用传 `--conversation URL` 或用 `--session NAME` 保存的 URL |
+| 状态最小化 | `~/.omnihub/state/chat_sessions.json`（0600、原子写、跨进程锁）只存平台 id、会话 URL/id、轮次、时间戳 |
+| 不替用户登录 | 登录墙映射为 `NEED_LOGIN`；不做凭据输入 |
+| 写操作可审计 | 只有显式 `chat` 命令会发送消息；`search` / `read` 不会触发 |
+| 浏览器复用 | 复用 daemon 的 `navigate` / `evaluate` / `close_session`，仍走 loopback 与可信平台检查 |
+| 流式完成判定 | 轮询最后一条 assistant 消息，文本稳定 `stable_seconds` 后结束；可选 busy 选择器（停止生成按钮） |
+| 部分结果 | 超时但已出现文本时返回 `truncated: true`，而不是丢弃可用回答 |
+
+GLM 的当前页面是智谱 AgentMore 构建：默认入口
+`https://chatglm.cn/miniapp/home?lang=zh` 会客户端跳到 `https://chatglm.cn/?lang=zh`，
+编辑器为 `.chat-textarea textarea`，发送按钮为 `button.send-button`，生成中
+标记为 `button.send-button--stop`，回答取 `[data-message-role="assistant"]
+.markdown-body`，会话路由为 `/chat/general/<chat_id>` 或
+`/chat/<claw_id>/<chat_id>`。
+
+`daemon` 适配器新增 `chat` 复合动作（`adapters/daemon.py`）：导航 → 等待编辑器
+→ 记录回答基线 → 注入（ProseMirror paste / 原生 textarea setter /
+rich-textarea 双轨）→ 提交（发送按钮或 Enter）→ 轮询 → 捕获会话 URL。
+与 `browse` 一样，它只对内置或显式信任的平台执行，并在结束时关闭本次标签页。
+
+解析层新增 `daemon_chat`，把回答映射为统一 item：`url` 是会话地址，
+`text` 是最新回答，`raw` 保留 `conversation_id` / `stable` / `truncated` 等
+流式元数据。CLI 新增 `chat` 命令与 `--session` / `--new` / `--conversation` /
+`--prompt-file` / `--list` / `--forget`；`--text` 打印完整回答。

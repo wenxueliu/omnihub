@@ -1,0 +1,65 @@
+id: deepseek
+description: DeepSeek chat through the user's logged-in browser (new or continued conversations).
+version: 1
+level: optional
+priority: 310
+capabilities: [browser]
+
+domains:
+  - chat.deepseek.com
+
+requires:
+  adapters: []
+
+actions:
+  chat:
+    params:
+      prompt:
+        type: str
+        required: true
+        description: Message to send to DeepSeek.
+      url:
+        type: str
+        format: url
+        default: "https://chat.deepseek.com/"
+        description: New-chat URL by default; pass a conversation URL to continue it.
+      stable_seconds:
+        type: float
+        default: 8
+        minimum: 1
+        maximum: 60
+        description: Consider the answer finished after this long without new text.
+      max_wait_seconds:
+        type: float
+        default: 180
+        minimum: 10
+        maximum: 600
+        description: How long to wait for an answer before timing out.
+    sources:
+      - adapter: daemon
+        name: kimi-browser
+        when: adapter:daemon
+        call: chat
+        args:
+          url: "${url}"
+          prompt: "${prompt}"
+          editor: "textarea"
+          response: ".ds-message, .markdown-content, [class*='message'][class*='assistant']"
+          injection: textarea
+          wait_ms: 20000
+          stable_seconds: "${stable_seconds}"
+          max_wait_seconds: "${max_wait_seconds}"
+          new_tab: true
+          group_title: "omnihub: deepseek"
+          login_url:
+            - "/sign_in"
+            - "/login"
+          login_text: "please log in|请先登录|登录后继续"
+          blocked_text: "验证码|人机验证|访问过于频繁|unusual traffic"
+          rate_limit_text: "server is busy|server busy|too many requests|请求过于频繁|服务器繁忙|服务繁忙"
+          conversation_pattern: "/a/chat/s/([0-9A-Za-z_-]+)"
+        parse:
+          - daemon_chat
+        priority: 10
+        timeout: 90
+        min_interval: 2

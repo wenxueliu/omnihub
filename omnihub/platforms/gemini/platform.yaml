@@ -1,0 +1,69 @@
+id: gemini
+description: Google Gemini chat through the user's logged-in browser (new or continued conversations).
+version: 1
+level: optional
+priority: 320
+capabilities: [browser]
+
+domains:
+  - gemini.google.com
+
+requires:
+  adapters: []
+
+actions:
+  chat:
+    params:
+      prompt:
+        type: str
+        required: true
+        description: Message to send to Gemini.
+      url:
+        type: str
+        format: url
+        default: "https://gemini.google.com/app"
+        description: New-chat URL by default; pass a conversation URL to continue it.
+      stable_seconds:
+        type: float
+        default: 8
+        minimum: 1
+        maximum: 60
+        description: Consider the answer finished after this long without new text.
+      max_wait_seconds:
+        type: float
+        default: 180
+        minimum: 10
+        maximum: 600
+        description: How long to wait for an answer before timing out.
+    sources:
+      - adapter: daemon
+        name: kimi-browser
+        when: adapter:daemon
+        call: chat
+        args:
+          url: "${url}"
+          prompt: "${prompt}"
+          editor:
+            - "rich-textarea"
+            - "div[contenteditable='true']"
+          response: "message-content, .model-response, [data-test-id*='response']"
+          injection: richtext
+          send: "button[aria-label='Send message']"
+          busy: "button[aria-label='Stop response'], button[aria-label='Stop']"
+          wait_ms: 20000
+          stable_seconds: "${stable_seconds}"
+          max_wait_seconds: "${max_wait_seconds}"
+          new_tab: true
+          group_title: "omnihub: gemini"
+          login_url:
+            - "accounts.google.com"
+            - "/signin"
+          login_text: "sign in to continue|sign in with google|登录以继续"
+          blocked_text: "unusual traffic|verify you are human|not a robot"
+          rate_limit_text: "at capacity|reached your limit|try again later|rate limit"
+          conversation_pattern: "/app/([0-9A-Za-z_-]{6,})"
+        parse:
+          - daemon_chat
+        priority: 10
+        timeout: 90
+        min_interval: 2

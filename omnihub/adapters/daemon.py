@@ -12,17 +12,25 @@ pages through the ARIA snapshot until the character budget runs out. Cursors
 expire after five minutes, so an expired cursor simply ends the read with
 ``truncated_reason: cursor_expired`` instead of failing the action.
 
-Tab lifecycle: every ``read``/``browse`` invocation gets its own session, so
-concurrent queries never share a tab, and the session is closed in a
-``finally`` block — the tab is removed whether the action succeeded or failed.
-Cleanup is best effort: a close failure is swallowed so it cannot mask the
-action's own result.
+``browse`` runs a manifest-supplied page script after navigation. ``chat`` is
+the interactive composite: it types one prompt, submits it, waits for the last
+assistant message to stop streaming, and returns the conversation URL so the
+next call can continue the same thread. Both run page JavaScript, so both
+require a built-in or explicitly trusted platform.
+
+Tab lifecycle: every ``read``/``browse``/``chat`` invocation gets its own
+session, so concurrent queries never share a tab, and the session is closed in
+a ``finally`` block — the tab is removed whether the action succeeded or
+failed. Cleanup is best effort: a close failure is swallowed so it cannot mask
+the action's own result.
 """
 
 from __future__ import annotations
 
 import json
+import math
 import os
+import re
 import time
 import uuid
 from pathlib import Path
@@ -37,6 +45,7 @@ from omnihub.core.result import (
     NEED_SETUP,
     NOT_FOUND,
     PLATFORM_BLOCKED,
+    RATE_LIMITED,
     TIMEOUT,
     UPSTREAM_BROKEN,
     OmniHubError,
@@ -62,8 +71,24 @@ _MAX_LIMIT = 50
 #: to before the real target loads. Never derived from user input.
 _WARMUP_URL = "https://example.com/"
 
+#: Interactive chat is transport, not orchestration: the adapter types one
+#: prompt, submits it, waits for the answer to stop streaming, and reports the
+#: conversation URL so a later call can continue it.
+_CHAT_DEFAULT_WAIT_MS = 20_000
+_CHAT_MAX_WAIT_MS = 60_000
+_CHAT_DEFAULT_STABLE_SECONDS = 8.0
+_CHAT_MAX_STABLE_SECONDS = 120.0
+_CHAT_DEFAULT_MAX_WAIT_SECONDS = 180.0
+_CHAT_MAX_WAIT_SECONDS = 600.0
+_CHAT_POLL_SECONDS = 1.0
+_CHAT_SETTLE_SECONDS = 0.5
+_CHAT_PROMPT_MAX = 50_000
+_CHAT_ANSWER_MAX = 200_000
+_CHAT_SNIPPET_MAX = 4_000
+_CHAT_INJECTIONS = frozenset({"paste", "textarea", "richtext"})
+
 #: Actions that open/attach a browser tab and must clean up after themselves.
-_TAB_ACTIONS = frozenset({"read", "browse"})
+_TAB_ACTIONS = frozenset({"read", "browse", "chat"})
 #: Closing a tab is maintenance, not part of the query; never inherit the
 #: action's (possibly long) timeout.
 _CLOSE_TIMEOUT = 5.0
@@ -239,6 +264,259 @@ def _string_list(value: Any) -> list[str]:
     return [str(value)] if str(value).strip() else []
 
 
+def _positive_float(
+    value: Any, name: str, *, minimum: float, maximum: float
+) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        raise OmniHubError(BAD_INPUT, f"{name} must be a number") from None
+    if not math.isfinite(number) or number < minimum or number > maximum:
+        raise OmniHubError(
+            BAD_INPUT, f"{name} must be between {minimum:g} and {maximum:g}"
+        )
+    return number
+
+
+def _chat_selector(value: Any, name: str) -> str:
+    """Validate one CSS selector carried by a trusted manifest."""
+    text = str(value or "").strip()
+    if not text:
+        raise OmniHubError(BAD_INPUT, f"chat requires a non-empty {name} selector")
+    if "\x00" in text:
+        raise OmniHubError(BAD_INPUT, f"{name} selector contains a NUL byte")
+    return text
+
+
+def _chat_selectors(value: Any, name: str) -> list[str]:
+    """One selector or an ordered fallback list; order is honoured in JS."""
+    if isinstance(value, (list, tuple)):
+        selectors = [_chat_selector(item, name) for item in value]
+        if not selectors:
+            raise OmniHubError(BAD_INPUT, f"chat requires a non-empty {name} selector")
+        return selectors
+    return [_chat_selector(value, name)]
+
+
+def _chat_patterns(value: Any, name: str) -> list[re.Pattern[str]]:
+    """Compile optional diagnostic regexes from a manifest; fail at setup time."""
+    patterns = []
+    for source in _string_list(value):
+        try:
+            patterns.append(re.compile(source, re.IGNORECASE))
+        except re.error as exc:
+            raise OmniHubError(
+                NEED_SETUP, f"invalid {name} regex in manifest ({source!r}): {exc}"
+            ) from None
+    return patterns
+
+
+def _chat_match(patterns: Sequence[re.Pattern[str]], text: str) -> bool:
+    return any(pattern.search(text or "") for pattern in patterns)
+
+
+def _chat_page_code() -> str:
+    return (
+        "(() => {\n"
+        "  return JSON.stringify({url: location.href, title: document.title || \"\", "
+        "ready: document.readyState});\n"
+        "})()\n"
+        "// omnihub-chat:page"
+    )
+
+
+def _chat_baseline_code(response: str) -> str:
+    selector = json.dumps(response, ensure_ascii=False)
+    return f"""(() => {{
+  const responses = document.querySelectorAll({selector});
+  const last = responses.length ? responses[responses.length - 1] : null;
+  return JSON.stringify({{
+    url: location.href,
+    title: document.title || "",
+    count: responses.length,
+    text: last ? (last.innerText || last.textContent || "") : ""
+  }});
+}})()
+// omnihub-chat:baseline"""
+
+
+def _chat_editor_lookup(selectors: Sequence[str]) -> str:
+    """JavaScript that tries selectors in manifest order."""
+    selectors_lit = json.dumps(list(selectors), ensure_ascii=False)
+    return f"""(selectors => {{
+  for (const selector of selectors) {{
+    const found = document.querySelector(selector);
+    if (found) return found;
+  }}
+  return null;
+}})({selectors_lit})"""
+
+
+def _chat_inject_code(
+    editors: Sequence[str], prompt: str, injection: str
+) -> str:
+    editor_lit = _chat_editor_lookup(editors)
+    prompt_lit = json.dumps(prompt, ensure_ascii=False)
+    if injection == "textarea":
+        body = f"""
+  const descriptor = Object.getOwnPropertyDescriptor(
+    window.HTMLTextAreaElement.prototype, "value"
+  );
+  if (!descriptor || !descriptor.set) {{
+    return JSON.stringify({{success: false, error: "textarea value setter unavailable"}});
+  }}
+  descriptor.set.call(editor, {prompt_lit});
+  editor.dispatchEvent(new Event("input", {{bubbles: true}}));
+  editor.dispatchEvent(new Event("change", {{bubbles: true}}));
+  const length = (editor.value || "").length;
+  return JSON.stringify({{success: length > 0, method: "native-setter", length}});
+"""
+    elif injection == "richtext":
+        body = f"""
+  let method = "execCommand";
+  let inserted = false;
+  try {{
+    document.execCommand("selectAll", false, null);
+    document.execCommand("delete", false, null);
+    inserted = document.execCommand("insertText", false, {prompt_lit});
+  }} catch (error) {{
+    inserted = false;
+  }}
+  // Select the inserted text again so the paste event replaces it instead of
+  // appending a second copy. Some Gemini builds only update state on paste.
+  try {{
+    document.execCommand("selectAll", false, null);
+    const transfer = new DataTransfer();
+    transfer.setData("text/plain", {prompt_lit});
+    editor.dispatchEvent(new ClipboardEvent("paste", {{
+      clipboardData: transfer,
+      bubbles: true,
+      cancelable: true
+    }}));
+    if (!inserted) method = "paste";
+  }} catch (error) {{
+    if (!inserted) {{
+      return JSON.stringify({{success: false, error: "paste failed: " + error}});
+    }}
+  }}
+  const length = (editor.innerText || editor.value || "").trim().length;
+  return JSON.stringify({{success: length > 0, method, length}});
+"""
+    else:  # paste (ChatGPT's ProseMirror editor)
+        body = f"""
+  let method = "execCommand";
+  let inserted = false;
+  try {{
+    document.execCommand("selectAll", false, null);
+    document.execCommand("delete", false, null);
+    inserted = document.execCommand("insertText", false, {prompt_lit});
+  }} catch (error) {{
+    inserted = false;
+  }}
+  let length = (editor.innerText || editor.value || "").trim().length;
+  if (!inserted || !length) {{
+    try {{
+      const transfer = new DataTransfer();
+      transfer.setData("text/plain", {prompt_lit});
+      editor.dispatchEvent(new ClipboardEvent("paste", {{
+        clipboardData: transfer,
+        bubbles: true,
+        cancelable: true
+      }}));
+      method = "paste";
+    }} catch (error) {{
+      return JSON.stringify({{success: false, error: "paste failed: " + error}});
+    }}
+    length = (editor.innerText || editor.value || "").trim().length;
+  }}
+  return JSON.stringify({{success: length > 0, method, length}});
+"""
+    return (
+        "(() => {\n"
+        f"  const editor = {editor_lit};\n"
+        '  if (!editor) return JSON.stringify({success: false, error: "editor not found"});\n'
+        "  editor.focus();\n"
+        f"{body}"
+        "})()\n"
+        "// omnihub-chat:inject"
+    )
+
+
+def _chat_submit_code(editors: Sequence[str], send: Optional[str]) -> str:
+    editor_lit = _chat_editor_lookup(editors)
+    lookup = (
+        f"document.querySelector({json.dumps(send, ensure_ascii=False)})"
+        if send
+        else "null"
+    )
+    return f"""(() => {{
+  const isVisible = element => {{
+    if (!element) return false;
+    const style = window.getComputedStyle(element);
+    const rect = element.getBoundingClientRect();
+    return style.display !== "none" && style.visibility !== "hidden"
+      && rect.width > 0 && rect.height > 0;
+  }};
+  const editor = {editor_lit};
+  if (!editor) return JSON.stringify({{success: false, error: "editor not found"}});
+  const send = {lookup};
+  if (send && isVisible(send)) {{
+    const disabled = send.disabled === true || send.getAttribute("aria-disabled") === "true";
+    if (!disabled) {{
+      send.click();
+      return JSON.stringify({{success: true, method: "button"}});
+    }}
+  }}
+  editor.focus();
+  const target = document.activeElement || editor;
+  const options = {{key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true}};
+  target.dispatchEvent(new KeyboardEvent("keydown", options));
+  target.dispatchEvent(new KeyboardEvent("keypress", options));
+  target.dispatchEvent(new KeyboardEvent("keyup", options));
+  return JSON.stringify({{success: true, method: "enter"}});
+}})()
+// omnihub-chat:submit"""
+
+
+def _chat_poll_code(response: str, busy: Optional[str], answer_max: int) -> str:
+    selector = json.dumps(response, ensure_ascii=False)
+    busy_lit = json.dumps(busy, ensure_ascii=False) if busy else "null"
+    return f"""(() => {{
+  const isVisible = element => {{
+    if (!element) return false;
+    const style = window.getComputedStyle(element);
+    const rect = element.getBoundingClientRect();
+    return style.display !== "none" && style.visibility !== "hidden"
+      && rect.width > 0 && rect.height > 0;
+  }};
+  const responses = document.querySelectorAll({selector});
+  const last = responses.length ? responses[responses.length - 1] : null;
+  const text = last ? (last.innerText || last.textContent || "") : "";
+  const busyElement = {busy_lit} ? document.querySelector({busy_lit}) : null;
+  const busy = isVisible(busyElement);
+  return JSON.stringify({{
+    url: location.href,
+    title: document.title || "",
+    count: responses.length,
+    text: text.slice(0, {answer_max}),
+    busy
+  }});
+}})()
+// omnihub-chat:poll"""
+
+
+def _chat_diagnose_code() -> str:
+    return f"""(() => {{
+  const body = document.body ? (document.body.innerText || document.body.textContent || "") : "";
+  return JSON.stringify({{
+    url: location.href,
+    title: document.title || "",
+    text: body.slice(0, {_CHAT_SNIPPET_MAX})
+  }});
+}})()
+// omnihub-chat:diagnose"""
+
+
 def _evaluate_value(payload: Any) -> Any:
     """Unwrap the daemon's ``evaluate`` reply ``{type, value}``."""
     if isinstance(payload, Mapping) and "value" in payload:
@@ -300,10 +578,17 @@ class DaemonAdapter:
         context: Any = None,
         home: Optional[Path | str] = None,
         environ: Optional[Mapping[str, str]] = None,
+        sleep: Any = None,
+        clock: Any = None,
     ) -> None:
         self._context = context
         self._home = home
         self._environ = environ
+        # Injectable only for deterministic tests; production always uses the
+        # real clock and sleep. Chat polling is the one place that waits long
+        # enough to matter.
+        self._sleep = sleep or time.sleep
+        self._clock = clock or time.monotonic
 
     # -- address / health ------------------------------------------------
     @property
@@ -387,6 +672,22 @@ class DaemonAdapter:
                         "a built-in or explicitly trusted platform",
                     )
                 data, extra_meta = self._browse(
+                    base,
+                    session,
+                    args,
+                    call,
+                    ctx,
+                    timeout=call.timeout,
+                    max_bytes=call.max_bytes,
+                )
+            elif action == "chat":
+                if not call.raw.get("platform_trusted"):
+                    raise OmniHubError(
+                        NEED_SETUP,
+                        "daemon chat types into the user's browser session and requires "
+                        "a built-in or explicitly trusted platform",
+                    )
+                data, extra_meta = self._chat(
                     base,
                     session,
                     args,
@@ -783,6 +1084,374 @@ class DaemonAdapter:
         }
         return value, meta
 
+    def _chat(
+        self,
+        base: str,
+        session: str,
+        args: dict[str, Any],
+        call: ToolCall,
+        ctx: Any,
+        *,
+        timeout: Optional[float] = None,
+        max_bytes: Optional[int] = None,
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        """Type one prompt into a chat site, submit it, and read the answer.
+
+        The daemon has no multi-step action, so this composite owns the whole
+        interaction: navigate, wait for the editor, capture a response
+        baseline, inject, submit, poll until streaming stops, then capture the
+        conversation URL. ``url`` is a new-chat URL on the first call and a
+        conversation URL when continuing; the returned URL is what a caller
+        should persist for the next turn.
+        """
+        target = args.pop("url", None) or call.url or (call.params or {}).get("target")
+        if not target:
+            raise OmniHubError(
+                BAD_INPUT, "daemon chat requires a url (args.url or the action target)"
+            )
+        from omnihub.core.policy import ensure_public_url
+
+        target = ensure_public_url(str(target))
+
+        prompt = args.pop("prompt", None)
+        if prompt is None:
+            prompt = (call.params or {}).get("prompt")
+        if not isinstance(prompt, str) or not prompt.strip():
+            raise OmniHubError(BAD_INPUT, "daemon chat requires a non-empty prompt")
+        if "\x00" in prompt:
+            raise OmniHubError(BAD_INPUT, "daemon chat prompt contains a NUL byte")
+        if len(prompt) > _CHAT_PROMPT_MAX:
+            raise OmniHubError(
+                BAD_INPUT,
+                f"daemon chat prompt exceeds {_CHAT_PROMPT_MAX} characters",
+            )
+
+        editor_selectors = _chat_selectors(args.pop("editor", None), "editor")
+        response = _chat_selector(args.pop("response", None), "response")
+        injection = str(args.pop("injection", "paste") or "paste").strip().lower()
+        if injection not in _CHAT_INJECTIONS:
+            allowed = ", ".join(sorted(_CHAT_INJECTIONS))
+            raise OmniHubError(
+                BAD_INPUT, f"injection must be one of {allowed}, not {injection!r}"
+            )
+        send = args.pop("send", None)
+        send = _chat_selector(send, "send") if send else None
+        busy = args.pop("busy", None)
+        busy = _chat_selector(busy, "busy") if busy else None
+        wait_ms = _positive_int(
+            args.pop("wait_ms", _CHAT_DEFAULT_WAIT_MS),
+            "wait_ms",
+            minimum=1,
+            maximum=_CHAT_MAX_WAIT_MS,
+        )
+        stable_seconds = _positive_float(
+            args.pop("stable_seconds", _CHAT_DEFAULT_STABLE_SECONDS),
+            "stable_seconds",
+            minimum=0.0,
+            maximum=_CHAT_MAX_STABLE_SECONDS,
+        )
+        max_wait = _positive_float(
+            args.pop("max_wait_seconds", _CHAT_DEFAULT_MAX_WAIT_SECONDS),
+            "max_wait_seconds",
+            minimum=1.0,
+            maximum=_CHAT_MAX_WAIT_SECONDS,
+        )
+        new_tab = _as_bool(args.pop("new_tab", True))
+        group_title = args.pop("group_title", None)
+        login_markers = _string_list(args.pop("login_url", None))
+        login_text = _chat_patterns(args.pop("login_text", None), "login_text")
+        blocked_text = _chat_patterns(args.pop("blocked_text", None), "blocked_text")
+        rate_text = _chat_patterns(
+            args.pop("rate_limit_text", None), "rate_limit_text"
+        )
+
+        conversation_pattern: Optional[re.Pattern[str]] = None
+        pattern_source = args.pop("conversation_pattern", None)
+        if pattern_source:
+            try:
+                conversation_pattern = re.compile(str(pattern_source))
+            except re.error as exc:
+                raise OmniHubError(
+                    NEED_SETUP,
+                    f"invalid conversation_pattern in manifest: {exc}",
+                ) from None
+
+        def diagnose(reason: str) -> OmniHubError:
+            """Turn a stalled page into the most specific error we can prove."""
+            page: Mapping[str, Any] = {}
+            try:
+                page = self._chat_evaluate(
+                    base,
+                    session,
+                    _chat_diagnose_code(),
+                    ctx,
+                    timeout=timeout,
+                    max_bytes=max_bytes,
+                )
+            except OmniHubError:
+                page = {}
+            url = str(page.get("url") or "")
+            snippet = " ".join(str(page.get("text") or "").split())[:400]
+            if any(marker in url for marker in login_markers) or _chat_match(
+                login_text, snippet
+            ):
+                detail = f"{reason}; the site redirected to a login page"
+                return OmniHubError(NEED_LOGIN, detail)
+            if _chat_match(blocked_text, snippet):
+                return OmniHubError(
+                    PLATFORM_BLOCKED,
+                    f"{reason}; the site returned a verification or risk-control page"
+                    + (f": {snippet}" if snippet else ""),
+                )
+            if _chat_match(rate_text, snippet):
+                return OmniHubError(
+                    RATE_LIMITED,
+                    f"{reason}; the site reports a rate or usage limit"
+                    + (f": {snippet}" if snippet else ""),
+                )
+            detail = reason + (f": {snippet}" if snippet else "")
+            return OmniHubError(TIMEOUT, detail)
+
+        navigation, nav_timed_out, nav_recovered = self._navigate_and_recover(
+            base,
+            session,
+            target,
+            group_title,
+            ctx,
+            new_tab=new_tab,
+            timeout=timeout,
+            max_bytes=max_bytes,
+        )
+        page = self._chat_evaluate(
+            base,
+            session,
+            _chat_page_code(),
+            ctx,
+            timeout=timeout,
+            max_bytes=max_bytes,
+        )
+        page_url = str(
+            page.get("url")
+            or (navigation.get("url") if isinstance(navigation, Mapping) else "")
+            or target
+        )
+        for marker in login_markers:
+            if marker in page_url:
+                raise OmniHubError(
+                    NEED_LOGIN,
+                    f"chat landed on a login page ({marker}); log in to this site "
+                    "in the connected browser",
+                )
+
+        if not self._wait_for_selector(
+            base,
+            session,
+            ", ".join(editor_selectors),
+            wait_ms,
+            ctx,
+            timeout=timeout,
+            max_bytes=max_bytes,
+        ):
+            raise diagnose(
+                f"chat editor did not appear within {wait_ms / 1000:g}s"
+            )
+
+        baseline = self._chat_evaluate(
+            base,
+            session,
+            _chat_baseline_code(response),
+            ctx,
+            timeout=timeout,
+            max_bytes=max_bytes,
+        )
+        try:
+            baseline_count = int(baseline.get("count") or 0)
+        except (TypeError, ValueError):
+            baseline_count = 0
+        baseline_text = str(baseline.get("text") or "")
+
+        injected = self._chat_evaluate(
+            base,
+            session,
+            _chat_inject_code(editor_selectors, prompt, injection),
+            ctx,
+            timeout=timeout,
+            max_bytes=max_bytes,
+        )
+        if not injected.get("success"):
+            detail = str(injected.get("error") or "unknown error")
+            raise OmniHubError(
+                UPSTREAM_BROKEN, f"chat could not fill the editor: {detail}"
+            )
+        # React/ProseMirror state needs a tick before the submit key or button
+        # sees a non-empty editor.
+        self._sleep(_CHAT_SETTLE_SECONDS)
+
+        submitted = self._chat_evaluate(
+            base,
+            session,
+            _chat_submit_code(editor_selectors, send),
+            ctx,
+            timeout=timeout,
+            max_bytes=max_bytes,
+        )
+        if not submitted.get("success"):
+            detail = str(submitted.get("error") or "unknown error")
+            raise OmniHubError(UPSTREAM_BROKEN, f"chat could not submit: {detail}")
+
+        poll_code = _chat_poll_code(response, busy, _CHAT_ANSWER_MAX)
+        # Some sites render the user's own message with the same selector as an
+        # assistant message (DeepSeek's generic fallbacks are the motivating
+        # case). Ignore an exact echo of the prompt so a slow first token is
+        # not mistaken for the answer.
+        prompt_echo = " ".join(prompt.split())
+        started = self._clock()
+        deadline = started + max_wait
+        appeared = False
+        stable = False
+        last_text = ""
+        last_change = started
+        response_count = baseline_count
+        final: Mapping[str, Any] = baseline
+
+        while self._clock() < deadline:
+            poll = self._chat_evaluate(
+                base,
+                session,
+                poll_code,
+                ctx,
+                timeout=timeout,
+                max_bytes=max_bytes,
+            )
+            final = poll
+            url = str(poll.get("url") or "")
+            for marker in login_markers:
+                if marker in url:
+                    raise OmniHubError(
+                        NEED_LOGIN,
+                        f"chat was redirected to a login page ({marker}); log in "
+                        "to this site in the connected browser",
+                    )
+            try:
+                response_count = int(poll.get("count") or 0)
+            except (TypeError, ValueError):
+                response_count = 0
+            text = str(poll.get("text") or "")
+            busy_now = bool(poll.get("busy"))
+            candidate = bool(text.strip()) and " ".join(text.split()) != prompt_echo
+            changed = candidate and text != baseline_text
+            if not appeared and (
+                (response_count > baseline_count and candidate)
+                or (response_count == baseline_count and changed)
+            ):
+                appeared = True
+                last_change = self._clock()
+            if appeared:
+                if text != last_text or busy_now:
+                    last_text = text
+                    last_change = self._clock()
+                elif self._clock() - last_change >= stable_seconds:
+                    stable = True
+                    break
+            self._sleep(_CHAT_POLL_SECONDS)
+
+        if not appeared or not last_text.strip():
+            raise diagnose(
+                f"chat answer did not appear within {max_wait:g}s"
+            )
+
+        answer = last_text.strip()
+        answer_truncated = len(answer) > _CHAT_ANSWER_MAX
+        if answer_truncated:
+            answer = answer[:_CHAT_ANSWER_MAX]
+
+        final_url = str(final.get("url") or page_url or target)
+        if conversation_pattern is not None and not conversation_pattern.search(
+            final_url
+        ):
+            # Some clients only rewrite the URL once streaming starts or ends.
+            settle_deadline = self._clock() + 5.0
+            while self._clock() < settle_deadline:
+                self._sleep(_CHAT_POLL_SECONDS)
+                try:
+                    poll = self._chat_evaluate(
+                        base,
+                        session,
+                        poll_code,
+                        ctx,
+                        timeout=timeout,
+                        max_bytes=max_bytes,
+                    )
+                except OmniHubError:
+                    break
+                candidate = str(poll.get("url") or "")
+                if candidate:
+                    final_url = candidate
+                if conversation_pattern.search(final_url):
+                    break
+
+        conversation_id: Optional[str] = None
+        if conversation_pattern is not None:
+            match = conversation_pattern.search(final_url)
+            if match is not None and match.groups():
+                conversation_id = match.group(1)
+
+        elapsed_ms = int((self._clock() - started) * 1000)
+        data = {
+            "url": final_url,
+            "title": str(final.get("title") or page.get("title") or ""),
+            "text": answer,
+            "conversation_id": conversation_id,
+            "message_count": response_count,
+            "stable": stable,
+            "truncated": (not stable) or answer_truncated,
+            "truncated_reason": (
+                None
+                if stable and not answer_truncated
+                else ("max_chars" if answer_truncated else "max_wait")
+            ),
+            "elapsed_ms": elapsed_ms,
+            "initial_url": target,
+            "url_changed": final_url != target,
+        }
+        meta = {
+            "conversation_url": final_url,
+            "response_stable": stable,
+            "wait_timed_out": not stable,
+            "tab_id": (
+                navigation.get("tabId") if isinstance(navigation, Mapping) else None
+            ),
+            "nav_timed_out": nav_timed_out,
+            "nav_recovered": nav_recovered,
+        }
+        return data, meta
+
+    def _chat_evaluate(
+        self,
+        base: str,
+        session: str,
+        code: str,
+        ctx: Any,
+        *,
+        timeout: Optional[float] = None,
+        max_bytes: Optional[int] = None,
+    ) -> Mapping[str, Any]:
+        payload = self._command(
+            base,
+            "evaluate",
+            {"code": code},
+            session,
+            ctx,
+            timeout=timeout,
+            max_bytes=max_bytes,
+        )
+        value = _maybe_json(_evaluate_value(payload))
+        if not isinstance(value, Mapping):
+            raise OmniHubError(
+                UPSTREAM_BROKEN, "chat page script returned no object"
+            )
+        return value
+
     def _navigate_and_recover(
         self,
         base: str,
@@ -1043,7 +1712,7 @@ class DaemonAdapter:
         max_bytes: Optional[int] = None,
     ) -> bool:
         """Poll until ``selector`` exists, bounded by ``wait_ms``."""
-        deadline = time.monotonic() + (wait_ms / 1000)
+        deadline = self._clock() + (wait_ms / 1000)
         expression = f"!!document.querySelector({json.dumps(selector)})"
         while True:
             payload = self._command(
@@ -1057,10 +1726,10 @@ class DaemonAdapter:
             )
             if bool(_evaluate_value(payload)):
                 return True
-            remaining = deadline - time.monotonic()
+            remaining = deadline - self._clock()
             if remaining <= 0:
                 return False
-            time.sleep(min(_POLL_SECONDS, remaining))
+            self._sleep(min(_POLL_SECONDS, remaining))
 
     def _snapshot(
         self,

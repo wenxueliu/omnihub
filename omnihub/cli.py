@@ -11,15 +11,17 @@ from typing import Any, Optional, Sequence
 
 from omnihub import __version__
 from omnihub.adapters.registry import build_adapters
+from omnihub.core.chat_sessions import ChatSessions, validate_name
 from omnihub.core.config import ConfigError, load_routing
 from omnihub.core.context import Context
 from omnihub.core.doctor import build_doctor_report
 from omnihub.core.enrich import enrich_items
 from omnihub.core.pipeline import run_action
 from omnihub.core.plugins import inspect_roots
+from omnihub.core.policy import ensure_public_url
 from omnihub.core.ratelimit import RateLimits
 from omnihub.core.registry import Registry, default_trusted_plugins, discover
-from omnihub.core.result import BAD_INPUT, OmniHubError, envelope
+from omnihub.core.result import BAD_INPUT, NOT_FOUND, OmniHubError, envelope
 from omnihub.core.router import RoutingError, build_plan
 from omnihub.core.skill import render_skill
 
@@ -646,7 +648,7 @@ def _result_text(payload: dict) -> None:
     if not items:
         print("(no results)")
         return
-    full_text = payload.get("action") in {"read", "transcribe", "download"}
+    full_text = payload.get("action") in {"read", "transcribe", "download", "chat"}
     for item in items:
         print(item.get("title") or "(untitled)")
         if item.get("url"):
@@ -660,6 +662,15 @@ def _result_text(payload: dict) -> None:
             else:
                 print(" ".join(str(text).split())[:400])
         print()
+    chat = (payload.get("meta") or {}).get("chat") or {}
+    if chat.get("session"):
+        print(
+            f"session: {chat['session']} "
+            f"(turn {chat.get('turns') or '?'}) -> {chat.get('conversation_url') or '-'}",
+            file=sys.stderr,
+        )
+    if chat.get("session_error"):
+        print(f"session warning: {chat['session_error']}", file=sys.stderr)
     meta = payload.get("meta") or {}
     if meta.get("enriched"):
         print(f"enriched {meta['enriched']} result(s)", file=sys.stderr)
@@ -678,6 +689,7 @@ def _action_error(
     hint: str = "",
     text: bool = False,
     meta: Optional[dict] = None,
+    status: int = 2,
 ) -> int:
     payload = envelope(
         channel=None,
@@ -686,7 +698,7 @@ def _action_error(
         meta=meta,
     )
     _emit(payload, text=text, render_text=_result_text)
-    return 2
+    return status
 
 
 def _prepare_action(
@@ -881,6 +893,296 @@ def _cmd_transcribe(args: argparse.Namespace) -> int:
         url=args.target,
         mode=args.mode,
     )
+    _emit(payload, text=args.text, render_text=_result_text)
+    return _exit_code(payload)
+
+
+def _chat_sessions_text(payload: dict) -> None:
+    rows = payload.get("sessions") or []
+    if not rows:
+        print("(no saved chat sessions)")
+        return
+    for row in rows:
+        print(
+            f"{row['name']:<24} {row['platform']:<10} "
+            f"{row.get('turns', 0):>3}  {row.get('updated_at') or '-'}  {row['url']}"
+        )
+
+
+def _chat_session_text(payload: dict) -> None:
+    name = payload.get("session")
+    if payload.get("removed"):
+        print(f"removed chat session {name!r}")
+    else:
+        print(f"chat session {name!r} not found", file=sys.stderr)
+
+
+def _same_chat_url(left: Optional[str], right: Optional[str]) -> bool:
+    if not left or not right:
+        return False
+    return str(left).strip().rstrip("/") == str(right).strip().rstrip("/")
+
+
+def _cmd_chat(args: argparse.Namespace) -> int:
+    action = "chat"
+    sessions = ChatSessions()
+
+    if args.list and args.forget:
+        return _action_error(
+            action, BAD_INPUT, "choose either --list or --forget", text=args.text
+        )
+    if (args.list or args.forget) and (args.prompt or args.prompt_file):
+        return _action_error(
+            action,
+            BAD_INPUT,
+            "--list/--forget cannot be combined with a prompt",
+            text=args.text,
+        )
+
+    if args.list:
+        rows = sessions.list()
+        payload = {
+            "schema_version": 1,
+            "ok": True,
+            "command": "chat list",
+            "sessions": rows,
+            "meta": {"count": len(rows)},
+            "error": None,
+        }
+        _emit(payload, text=args.text, render_text=_chat_sessions_text)
+        return 0
+
+    if args.forget:
+        try:
+            name = validate_name(args.forget)
+        except OmniHubError as exc:
+            return _action_error(action, exc.code, exc.message, text=args.text)
+        try:
+            removed = sessions.delete(name)
+        except OmniHubError as exc:
+            return _action_error(action, exc.code, exc.message, text=args.text)
+        if not removed:
+            return _action_error(
+                action,
+                NOT_FOUND,
+                f"chat session {name!r} does not exist",
+                hint="Run `omnihub chat --list` to see saved sessions.",
+                text=args.text,
+                status=1,
+            )
+        payload = {
+            "schema_version": 1,
+            "ok": True,
+            "command": "chat forget",
+            "session": name,
+            "removed": True,
+            "meta": {},
+            "error": None,
+        }
+        _emit(payload, text=args.text, render_text=_chat_session_text)
+        return 0
+
+    if args.prompt and args.prompt_file:
+        return _action_error(
+            action,
+            BAD_INPUT,
+            "pass a prompt or --prompt-file, not both",
+            text=args.text,
+        )
+    if args.prompt_file:
+        try:
+            if args.prompt_file == "-":
+                prompt = sys.stdin.read()
+            else:
+                prompt = Path(args.prompt_file).expanduser().read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            return _action_error(
+                action,
+                BAD_INPUT,
+                f"cannot read prompt file {args.prompt_file!r}: {exc}",
+                text=args.text,
+            )
+    else:
+        prompt = args.prompt or ""
+    if not prompt.strip():
+        return _action_error(
+            action,
+            BAD_INPUT,
+            "chat requires a prompt positional argument or --prompt-file",
+            text=args.text,
+        )
+
+    if args.new and args.conversation:
+        return _action_error(
+            action,
+            BAD_INPUT,
+            "--new starts a fresh conversation and cannot be combined with --conversation",
+            text=args.text,
+        )
+
+    registry, routing, code = _prepare_action(args, action)
+    if registry is None or routing is None:
+        return code
+
+    session_name: Optional[str] = None
+    entry: Optional[dict] = None
+    try:
+        if args.session:
+            session_name = validate_name(args.session)
+            entry = sessions.get(session_name)
+    except OmniHubError as exc:
+        return _action_error(action, exc.code, exc.message, text=args.text)
+
+    conversation_url: Optional[str] = None
+    if args.conversation:
+        try:
+            conversation_url = ensure_public_url(args.conversation)
+        except OmniHubError as exc:
+            return _action_error(action, exc.code, exc.message, text=args.text)
+
+    platform_id = args.platform
+    if platform_id is None and entry:
+        platform_id = entry.get("platform")
+    if platform_id is None and conversation_url:
+        matches = registry.for_url(conversation_url, action=action)
+        if matches:
+            platform_id = matches[0].id
+    if platform_id is None:
+        available = sorted(
+            manifest.id
+            for manifest in registry.platforms.values()
+            if manifest.supports(action)
+        )
+        return _action_error(
+            action,
+            BAD_INPUT,
+            "chat requires --platform or an existing --session",
+            hint="chat platforms: " + (", ".join(available) or "<none>"),
+            text=args.text,
+        )
+
+    manifest = registry.platforms.get(platform_id)
+    if manifest is None:
+        return _action_error(
+            action,
+            BAD_INPUT,
+            f"unknown platform {platform_id!r}",
+            hint="Run `omnihub platforms` for the available ids.",
+            text=args.text,
+        )
+    if not manifest.supports(action):
+        available = sorted(
+            item.id for item in registry.platforms.values() if item.supports(action)
+        )
+        return _action_error(
+            action,
+            BAD_INPUT,
+            f"platform {platform_id!r} does not support action 'chat'",
+            hint="chat platforms: " + (", ".join(available) or "<none>"),
+            text=args.text,
+        )
+    if entry and not args.new and entry.get("platform") != platform_id:
+        return _action_error(
+            action,
+            BAD_INPUT,
+            f"chat session {session_name!r} belongs to {entry.get('platform')!r}, "
+            f"not {platform_id!r}",
+            hint="Pass --new to replace it with a conversation on this platform.",
+            text=args.text,
+        )
+
+    if conversation_url is None and entry and not args.new:
+        conversation_url = entry.get("url")
+
+    if conversation_url and manifest.domains:
+        matching = {
+            candidate.id
+            for candidate in registry.for_url(conversation_url, action=action)
+        }
+        if platform_id not in matching:
+            return _action_error(
+                action,
+                BAD_INPUT,
+                f"conversation URL {conversation_url!r} is not a "
+                f"{platform_id!r} conversation",
+                hint="Use --platform with the platform that owns this URL.",
+                text=args.text,
+            )
+
+    context, error_code = _make_context(args)
+    if context is None:
+        return int(error_code)
+    overrides, error = _param_overrides(args, action)
+    if error is not None:
+        return error
+    params = dict(overrides or {})
+    params["prompt"] = prompt
+    if conversation_url:
+        params["url"] = conversation_url
+
+    payload = run_action(
+        registry,
+        routing,
+        action=action,
+        params=params,
+        ctx=context,
+        platform=platform_id,
+    )
+    if not payload.get("ok"):
+        _emit(payload, text=args.text, render_text=_result_text)
+        return _exit_code(payload)
+
+    items = payload.get("items") or []
+    item = items[0] if items else {}
+    answer_url = item.get("url")
+    raw = item.get("raw") if isinstance(item.get("raw"), dict) else {}
+    chat_meta: dict[str, Any] = {
+        "platform": platform_id,
+        "session": session_name,
+        "conversation_url": answer_url,
+        "conversation_id": raw.get("conversation_id"),
+        "turns": None,
+        "session_error": None,
+    }
+
+    if session_name:
+        default_spec = (
+            manifest.actions[action].params.get("url")
+            if action in manifest.actions
+            else None
+        )
+        default_url = (
+            default_spec.get("default") if isinstance(default_spec, dict) else None
+        )
+        if not answer_url:
+            chat_meta["session_error"] = (
+                "no conversation URL was returned; the session was not saved"
+            )
+        elif _same_chat_url(answer_url, str(default_url or "")):
+            chat_meta["session_error"] = (
+                "the site kept its new-chat URL; the session was not saved because "
+                "it could not be continued reliably"
+            )
+        else:
+            try:
+                saved = sessions.put(
+                    session_name,
+                    platform=platform_id,
+                    url=str(answer_url),
+                    conversation_id=(
+                        str(raw["conversation_id"])
+                        if raw.get("conversation_id")
+                        else None
+                    ),
+                    reset=bool(args.new),
+                )
+            except OmniHubError as exc:
+                chat_meta["session_error"] = exc.message
+            else:
+                chat_meta["turns"] = saved.get("turns")
+                chat_meta["conversation_url"] = saved.get("url")
+
+    payload.setdefault("meta", {})["chat"] = chat_meta
     _emit(payload, text=args.text, render_text=_result_text)
     return _exit_code(payload)
 
@@ -1138,6 +1440,70 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_action_args(transcribe, search=False)
     transcribe.set_defaults(func=_cmd_transcribe)
+
+    chat = subparsers.add_parser(
+        "chat",
+        help="Send a prompt to ChatGPT/DeepSeek/Gemini and read the answer.",
+        description="Each call starts a new conversation unless --session or "
+        "--conversation continues an existing one. A session is a named "
+        "conversation stored under ~/.omnihub/state; a conversation is the "
+        "URL printed in the answer item.",
+    )
+    chat.add_argument(
+        "prompt",
+        nargs="?",
+        help="Prompt text. Omit when using --prompt-file, --list or --forget.",
+    )
+    chat.add_argument(
+        "--prompt-file",
+        metavar="FILE",
+        help="Read the prompt from FILE (UTF-8); use - for stdin.",
+    )
+    _add_discovery_args(chat)
+    chat.add_argument("--platform", help="Chat platform id (for example chatgpt).")
+    chat.add_argument(
+        "--session",
+        metavar="NAME",
+        help="Named conversation: continue it, or create it on first use.",
+    )
+    chat.add_argument(
+        "--new",
+        action="store_true",
+        help="Start a fresh conversation even when the session already exists.",
+    )
+    chat.add_argument(
+        "--conversation",
+        metavar="URL",
+        help="Continue the conversation at this URL instead of a saved session.",
+    )
+    chat.add_argument(
+        "--list",
+        action="store_true",
+        help="List saved chat sessions and exit.",
+    )
+    chat.add_argument(
+        "--forget",
+        metavar="NAME",
+        help="Delete a saved chat session and exit.",
+    )
+    chat.add_argument("--routing", metavar="FILE", help="Extra routing config layer.")
+    chat.add_argument(
+        "--timeout",
+        type=float,
+        metavar="SECONDS",
+        help="Per-source timeout, capped by the shared policy.",
+    )
+    chat.add_argument(
+        "--param",
+        action="append",
+        metavar="NAME=VALUE",
+        help="Platform-specific parameter, repeatable (stable_seconds, "
+        "max_wait_seconds).",
+    )
+    chat.add_argument(
+        "--text", action="store_true", help="Human-readable output instead of JSON."
+    )
+    chat.set_defaults(func=_cmd_chat)
 
     return parser
 

@@ -1,0 +1,71 @@
+id: glm
+description: Zhipu GLM / ChatGLM chat through the user's logged-in browser (new or continued conversations).
+version: 1
+level: optional
+priority: 330
+capabilities: [browser]
+
+domains:
+  - chatglm.cn
+  - www.chatglm.cn
+
+requires:
+  adapters: []
+
+actions:
+  chat:
+    params:
+      prompt:
+        type: str
+        required: true
+        description: Message to send to GLM / ChatGLM.
+      url:
+        type: str
+        format: url
+        default: "https://chatglm.cn/miniapp/home?lang=zh"
+        description: New-chat URL by default; pass a conversation URL to continue it.
+      stable_seconds:
+        type: float
+        default: 8
+        minimum: 1
+        maximum: 60
+        description: Consider the answer finished after this long without new text.
+      max_wait_seconds:
+        type: float
+        default: 180
+        minimum: 10
+        maximum: 600
+        description: How long to wait for an answer before timing out.
+    sources:
+      - adapter: daemon
+        name: kimi-browser
+        when: adapter:daemon
+        call: chat
+        args:
+          url: "${url}"
+          prompt: "${prompt}"
+          editor:
+            - ".chat-textarea textarea"
+            - "textarea"
+          response: "[data-message-role='assistant'] .markdown-body"
+          injection: textarea
+          send: "button.send-button:not(.send-button--disabled):not(.send-button--stop)"
+          busy: "button.send-button--stop"
+          wait_ms: 20000
+          stable_seconds: "${stable_seconds}"
+          max_wait_seconds: "${max_wait_seconds}"
+          new_tab: true
+          group_title: "omnihub: glm"
+          login_url:
+            - "/login"
+            - "/passport"
+            - "signin"
+          login_text: "登录后继续|请先登录|手机号登录|微信登录|扫码登录|登录/注册|立即登录"
+          blocked_text: "验证码|人机验证|安全验证|访问过于频繁|unusual traffic"
+          rate_limit_text: "积分不足|额度不足|次数已用完|请求过于频繁|服务繁忙|系统繁忙|稍后再试|rate limit"
+          conversation_pattern: "/chat/(?:general|[^/?#]+)/([^/?#]+)"
+        parse:
+          - daemon_chat
+        priority: 10
+        timeout: 90
+        min_interval: 2

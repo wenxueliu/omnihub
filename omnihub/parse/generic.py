@@ -19,7 +19,7 @@ from typing import Any, Optional, Sequence
 import yaml
 
 from omnihub.core.result import make_item
-from omnihub.parse.daemon import daemon_page
+from omnihub.parse.daemon import daemon_chat, daemon_page
 from omnihub.parse.web import bing_search, exa_read, exa_search, jina
 
 #: Parsers shared by several platforms. A platform-local ``parse.py`` handler
@@ -30,6 +30,7 @@ NAMED_PARSERS = {
     "jina": jina,
     "bing_search": bing_search,
     "daemon_page": daemon_page,
+    "daemon_chat": daemon_chat,
 }
 
 _FENCED_JSON = re.compile(r"```(?:json)?\s*(.*?)```", re.DOTALL | re.IGNORECASE)

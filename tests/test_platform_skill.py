@@ -19,6 +19,7 @@ CLI_COMMANDS = {
     "read",
     "download",
     "transcribe",
+    "chat",
 }
 
 
