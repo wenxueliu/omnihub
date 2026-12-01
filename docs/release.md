@@ -1,5 +1,49 @@
 # 发布记录
 
+## 0.3.0（2026-12-01）
+
+- **版本**：`0.3.0`（`pyproject.toml`、`omnihub.__version__`）
+- **范围**：新增 `chatgpt` / `deepseek` / `gemini` / `glm` 四个 chat 平台与
+  `omnihub chat` 子命令（daemon `chat` 复合动作、命名会话存储）；`wechat`
+  平台的 `read` 新增直连 HTTP 来源与解析器，浏览器读取降为兜底。
+
+### 变更
+
+| 位置 | 变更 |
+|---|---|
+| `platforms/chatgpt/`、`deepseek/`、`gemini/`、`glm/` | 四个 chat 平台的 manifest（priority 300–330）与 SKILL.md：站点导航、提示注入、提交、等待回答稳定的选择器与失败诊断 |
+| `adapters/daemon.py` | `chat` 复合动作：导航 → 注入一次提示 → 提交 → 等待回答稳定 → 返回会话 URL |
+| `cli.py` | `chat` 子命令：默认新会话、显式会话 URL、命名可续会话、`--list` / `--forget` |
+| `core/chat_sessions.py` | 会话表 `~/.omnihub/state/chat_sessions.json`（0600、原子写、加锁），不保存提示与回答 |
+| `parse/daemon.py`、`parse/generic.py` | `daemon_chat` 解析；通用解析的小调整 |
+| `core/skill.py` | 生成的 skill 增加 chat 段落 |
+| `docs/implementation.md`、`README.md` | chat 契约、CLI 与会话说明 |
+| `tests/test_chat_platforms.py`、`tests/test_daemon_chat.py` | chat 平台契约、适配器、解析器、会话表与 CLI 的用例 |
+| `platforms/wechat/platform.yaml` | 顶层 `parse_script: scripts/parse.py`；`read` 新增 `http` 来源 `direct-http`（priority 5、GET `${target}`、桌面 Chrome UA、`parse: wechat_article`、timeout 30、min_interval 2）；浏览器来源的注释改为兜底语义 |
+| `platforms/wechat/scripts/parse.py` | 直连解析器：从 `msg_title` / `nickname` / `author` / `ct` 读元数据，DOM 兜底；`#js_content` 子树转段落文本，保留 `**加粗**`、`*斜体*` 与图片 Markdown 链接；验证页映射 `UPSTREAM_BROKEN`（仅在无正文时按文案判定，正文提到「环境异常」不影响），删除/违规/参数错误映射 `NOT_FOUND`，无 `#js_content` 映射 `UPSTREAM_BROKEN` 以便回退浏览器 |
+| `platforms/wechat/fixtures/article.html` | 直连解析测试用的裁剪文章页 |
+| `platforms/wechat/SKILL.md` | 来源顺序改为 direct-http → exa → kimi-browser read → kimi-browser search；Requires 与错误码表同步 |
+| `tests/test_wechat_read_http.py`、`tests/test_browser_platforms.py` | 新增 10 例直连解析与路由测试；浏览器用例改为「直连被拦截后回退」 |
+
+### 验收
+
+- **离线**：干净克隆中 `python -m pytest -q` → 537 passed。工作区里未跟踪的
+  `omnihub/platforms/weread/`（没有 `platform.yaml`）会让两个「每个平台目录都要
+  有 manifest 与平台版 SKILL.md」的全目录断言失败（535 passed / 2 failed），
+  与 0.2.0 一致，本次未触碰该目录。
+- **真实网络**（2026-12-01）：
+  - `read https://mp.weixin.qq.com/s/6uhawCTYXboElZolUQmQRg --platform wechat`
+    → `ok`，backend `direct-http`，标题、公众号「帮小忙工具箱」、发布时间
+    `2024-11-05T14:58:00Z`、418 字正文与图片 URL 均正确。首次请求被重定向到
+    `wappoc_appmsgcaptcha` 验证页时返回 `UPSTREAM_BROKEN` 并转浏览器来源
+    （本机扩展未连接，整次读为 `NEED_SETUP`）；重置冷却后重试即成功。
+  - `check --platform wechat --timeout 90 --text` → `search ok`（exa，约 0.5s）。
+- **限制**：chat 平台依赖 kimi-webbridge 的登录态扩展；本机扩展当前未连接，
+  四个 chat 平台只做了离线契约与适配器测试，未做 live 会话验收。直连读取依赖
+  微信当前的服务端渲染与桌面 UA 放行，被风控时回退浏览器。`check` 仍只覆盖
+  wechat 搜索（文章 URL 可能随时被删除）。
+- **发布**：tag `v0.3.0`；PyPI `omnihub 0.3.0` 的 wheel 与 sdist 已上传。
+
 ## 0.2.0（2026-11-24）
 
 - **版本**：`0.2.0`（`pyproject.toml`、`omnihub.__version__`）
