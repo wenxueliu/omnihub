@@ -1,9 +1,10 @@
 id: wechat
-description: WeChat Official Account article search through Exa and Sogou, and article reads through the logged-in browser.
+description: WeChat Official Account article search through Exa and Sogou, and article reads through direct HTTP with the logged-in browser as fallback.
 version: 1
 level: optional
 priority: 220
 capabilities: [http, browser]
+parse_script: scripts/parse.py
 
 check:
   # Article URLs are publisher-specific and can be deleted at any time, so a
@@ -84,6 +85,24 @@ actions:
         required: true
         description: WeChat article URL (mp.weixin.qq.com, or a Sogou result redirect).
     sources:
+      # Direct HTTP first: mp.weixin.qq.com renders the full article into the
+      # HTML it serves to a desktop-browser user agent, so the read needs no
+      # browser. Non-browser agents are redirected to a captcha page, which the
+      # parser reports as UPSTREAM_BROKEN so the browser source below can take
+      # over instead of failing the read.
+      - adapter: http
+        name: direct-http
+        method: GET
+        url: "${target}"
+        headers:
+          User-Agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36"
+          Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+          Accept-Language: "zh-CN,zh;q=0.9,en;q=0.5"
+        parse:
+          - wechat_article
+        priority: 5
+        timeout: 30
+        min_interval: 2
       - adapter: daemon
         name: kimi-browser
         when: adapter:daemon
@@ -96,10 +115,10 @@ actions:
           limit: 1
           new_tab: false
           group_title: "omnihub: wechat read"
-          # WeChat serves "环境异常" to desktop/automation user agents and
-          # renders the article for a mobile WeChat client. The daemon opens a
-          # lightweight tab, applies this override through CDP, and only then
-          # loads the article URL.
+          # Fallback path: WeChat can answer a desktop automation browser with
+          # "环境异常", while the article renders for a mobile WeChat client. The
+          # daemon opens a lightweight tab, applies this override through CDP,
+          # and only then loads the article URL.
           user_agent:
             userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 MicroMessenger/8.0.44(0x18002c2f) NetType/WIFI Language/zh_CN"
             acceptLanguage: "zh-CN,zh;q=0.9"

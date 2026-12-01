@@ -13,8 +13,8 @@ M2 平台批次一（`github`、`v2ex`、`bilibili`）+ M3 有状态工具与按
 `youtube`）+ M5 平台自声明的 `check` live 回归与统一限流/冷却 + 平台批次三
 （`twitter`、`xueqiu`、`xiaohongshu`、`xiaoyuzhou`、`linkedin`，浏览器
 `browse` 复合动作）+ 工具型平台（`deepwiki` 公开 MCP、`notebooklm` 本地
-CLI）+ 微信公众号（`wechat`：Exa 搜索、Sogou 浏览器兜底、登录态浏览器
-读取）+ 知乎（`zhihu`：登录态浏览器搜索与问题/回答/专栏读取）+ arXiv
+CLI）+ 微信公众号（`wechat`：Exa 搜索、Sogou 浏览器兜底、直连 HTTP
+读取、浏览器兜底）+ 知乎（`zhihu`：登录态浏览器搜索与问题/回答/专栏读取）+ arXiv
 （`arxiv`：论文检索、元数据/摘要读取、PDF 与 LaTeX 源码下载）。CLI 已支持
 `platforms`、`doctor`、`explain`、`plugin`、`skill`、`check`、`cooldowns`、
 `search`、`read`、`download` 和 `chat`。剩余平台、MCP 适配器详见
@@ -206,11 +206,12 @@ routing 里自定义的 `intents` 使用。`read` 按 URL 域名
   `check` 只对搜索做 live 回归。
 - `wechat`：搜索优先走 Exa `site:mp.weixin.qq.com`，直接返回文章原文链接；
   Exa 不可用时回退到 Sogou 微信搜索的浏览器页面（结果为 Sogou 跳转链接，
-  只在执行搜索的浏览器 session 内可解析）。`read` 通过 kimi-webbridge 打开
-  文章页：先在一个轻量标签页上应用移动端微信 UA（`Emulation.setUserAgentOverride`），
-  再加载目标链接，避免微信对桌面/自动化 UA 返回“环境异常”验证页；随后提取
-  `#js_content`、标题、公众号名和发布时间。文章 URL 可能随时被删除，因此
-  `check` 只对搜索做 live 回归。
+  只在执行搜索的浏览器 session 内可解析）。`read` 优先走直连 HTTP：公众号
+  文章是服务端渲染的，桌面 Chrome UA 一次 GET 即可拿到 `#js_content`，由
+  `scripts/parse.py` 提取标题、公众号名、发布时间、正文和图片 URL；遇到
+  `wappoc_appmsgcaptcha` 验证页时记为 `UPSTREAM_BROKEN`，回退到
+  kimi-webbridge（在轻量标签页应用移动端微信 UA 后加载）再读一次。文章 URL
+  可能随时被删除，因此 `check` 只对搜索做 live 回归。
 - `deepwiki`：读取公开仓库的 DeepWiki 文档。直接 POST 官方 MCP 端点
   `read_wiki_contents`，无需 Node 或 API Key；接受 `owner/repo`、GitHub
   仓库 URL 或 deepwiki.com URL。未索引的仓库返回 `NOT_FOUND` 并提示先在
@@ -280,7 +281,7 @@ omnihub/
   platforms/xiaohongshu/ # 登录态浏览器笔记搜索与读取；scripts/xiaohongshu_cli.py + references/
   platforms/xiaoyuzhou/  # Exa 搜索、Jina/浏览器/Exa 读取、Whisper 转写
   platforms/linkedin/    # 浏览器内 guest API 职位搜索与职位详情
-  platforms/wechat/      # Exa/Sogou 搜索、移动 UA 浏览器读取公众号文章
+  platforms/wechat/      # Exa/Sogou 搜索、直连 HTTP 读取公众号文章（浏览器兜底）
   platforms/deepwiki/    # 公开 MCP 读取仓库 DeepWiki 文档
   platforms/notebooklm/  # 本地 notebooklm CLI：笔记本搜索与摘要
   platforms/arxiv/       # arXiv API 检索、元数据/摘要读取、PDF/源码下载

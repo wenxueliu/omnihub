@@ -5,7 +5,7 @@ description: Search WeChat Official Account articles and read an article. Use wh
 
 # wechat
 
-Searches WeChat Official Account articles through Exa (primary) with Sogou's WeChat index as a browser fallback, and reads articles in the logged-in browser using a mobile WeChat user agent. The browser scripts are bundled under `scripts/`.
+Searches WeChat Official Account articles through Exa (primary) with Sogou's WeChat index as a browser fallback, and reads articles over direct HTTP first (the page is server-rendered) with the logged-in browser as fallback. The browser scripts are bundled under `scripts/` and the direct-read parser under `scripts/parse.py`.
 
 ## When to use
 
@@ -39,15 +39,16 @@ Searches WeChat Official Account articles through Exa (primary) with Sogou's WeC
 
 ## Requirements
 
-- Adapters: `http` (Exa) and `daemon` (browser fallback and reads).
-- Browser: for Sogou search and all reads. The read source overrides the user agent to a mobile WeChat client; login is not required for public articles, but verification pages can still appear.
+- Adapters: `http` (Exa search and direct article reads) and `daemon` (browser fallback).
+- Browser: only needed for Sogou search and when the direct read hits a verification page. The browser read source overrides the user agent to a mobile WeChat client; login is not required for public articles.
 - No API secret.
 
 ## Source order
 
-1. `exa` search — `http`, priority `5`, site-restricted to `mp.weixin.qq.com`.
-2. `kimi-browser` search — `daemon`, priority `20`, call `browse`, script `scripts/search.js`, `when: adapter:daemon`.
-3. `kimi-browser` read — `daemon`, priority `10`, call `browse`, script `scripts/read.js`.
+1. `direct-http` read — `http`, priority `5`, a GET with a desktop Chrome user agent; `scripts/parse.py` extracts the metadata and `#js_content`. A verification or risk-control page is reported as `UPSTREAM_BROKEN` so the browser source can take over.
+2. `exa` search — `http`, priority `5`, site-restricted to `mp.weixin.qq.com`.
+3. `kimi-browser` read — `daemon`, priority `10`, call `browse`, script `scripts/read.js`; the fallback when direct HTTP is blocked.
+4. `kimi-browser` search — `daemon`, priority `20`, call `browse`, script `scripts/search.js`, `when: adapter:daemon`.
 
 ## Output
 
@@ -57,9 +58,9 @@ One JSON envelope (`ok`, `channel`, `action`, `backend`, `items`, `meta`, `error
 
 | Code | Meaning / next step |
 |---|---|
-| `NEED_SETUP` | The daemon is not running; Exa search still works, reads need it. |
+| `NEED_SETUP` | The daemon is not running; Exa search and direct reads still work, Sogou search and browser fallback need it. |
 | `NEED_LOGIN` | Rare for public articles; ask the user to sign in if it occurs. |
-| `PLATFORM_BLOCKED` | Sogou verification or WeChat 「环境异常」; resolve manually, do not loop. |
+| `PLATFORM_BLOCKED` | Sogou verification; resolve manually, do not loop. A WeChat 「环境异常」 on the direct read is `UPSTREAM_BROKEN` and falls back to the browser. |
 | `NOT_FOUND` | The article was deleted, migrated, or blocked by the publisher. |
 | `TIMEOUT` | Sogou's page regularly exceeds the navigation cap; retry or use Exa. |
 | `BAD_INPUT` | The target is not a WeChat article URL. |
@@ -67,5 +68,7 @@ One JSON envelope (`ok`, `channel`, `action`, `backend`, `items`, `meta`, `error
 ## Bundled files
 
 - `platform.yaml` — actions, parameters, sources, scripts.
+- `scripts/parse.py` — direct-HTTP article parser (metadata, `#js_content` text, image URLs, not-found/verification detection).
 - `scripts/search.js` — Sogou WeChat index result extractor.
-- `scripts/read.js` — WeChat article body and metadata extractor.
+- `scripts/read.js` — WeChat article body and metadata extractor for the browser fallback.
+- `fixtures/article.html` — trimmed page used by the direct-read parser tests.

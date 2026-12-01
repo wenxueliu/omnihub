@@ -363,9 +363,13 @@ def test_wechat_search_falls_back_to_the_sogou_browser():
     assert "location" in code
 
 
-def test_wechat_read_parses_article_fields_from_browser_json():
+def test_wechat_read_falls_back_to_the_browser_json_when_direct_http_is_blocked():
     registry = _registry()
     target = "https://mp.weixin.qq.com/s/example"
+    blocked = RawResult(
+        text="<html><body>环境异常，完成验证后即可继续访问。</body></html>",
+        meta={"url": "https://mp.weixin.qq.com/mp/wappoc_appmsgcaptcha?poc_token=abc"},
+    )
     daemon = DaemonStub(
         lambda call: RawResult(
             data=[
@@ -386,7 +390,7 @@ def test_wechat_read_parses_article_fields_from_browser_json():
         params={"target": target},
         ctx=FakeCtx(),
         platform="wechat",
-        adapters={"daemon": daemon, "http": HttpStub()},
+        adapters={"daemon": daemon, "http": OkHttpStub(blocked)},
     )
     assert result["ok"] is True
     assert result["backend"] == "kimi-browser"
