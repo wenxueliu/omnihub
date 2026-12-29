@@ -1,5 +1,40 @@
 # 发布记录
 
+## 0.4.0（2026-12-29）
+
+- **版本**：`0.4.0`（`pyproject.toml`、`omnihub.__version__`）
+- **范围**：新增 `hackernews` 平台与 DeepSeek Harness 组合包；`twitter` 的
+  `read` 支持首页 For You 推荐流翻页与坐标续读；补齐 PyPI 元数据并刷新
+  README、开发与平台参考文档。
+
+### 变更
+
+| 位置 | 变更 |
+|---|---|
+| `platforms/hackernews/` | 新平台（priority 260）：Algolia HN 镜像搜索与读取；`read` 接受 HN item URL/id、原文 URL、故事标题或 HN 首页，返回故事元数据、链接文章正文（Jina 直连失败回退）与嵌套评论树 |
+| `platforms/hackernews/scripts/hackernews.py`、`fixtures/`、`SKILL.md` | 搜索/读取实现、离线 fixture 与平台技能文档 |
+| `tests/test_hackernews_platform.py` | 26 项离线契约与解析用例 |
+| `platforms/twitter/scripts/read.js`、`platform.yaml`、`SKILL.md` | `read https://x.com/home` 自动切回 For You、向下翻页采集推荐流；每条记录 `raw.coordinate`，坐标保存到 x.com localStorage，遇到上次读过的坐标即停止并标记 `raw.previous_position`；`#omnihub-reset` 清空坐标；解析链支持多条 `json_items:entries` |
+| `tests/test_twitter_feed_script.py`、`tests/test_browser_platforms.py` | 推荐流翻页/坐标停止的脚本级测试与平台解析用例 |
+| `dsh/` | DeepSeek Harness 组合包：`omnihub_search` / `omnihub_read` / `omnihub_doctor` / `omnihub_platforms` 四个工具，手写运行技能与由 registry 生成的平台参考技能；包含 Node 纯函数测试与配置文档 |
+| `pyproject.toml` | 补充 keywords、classifiers 与 project.urls 元数据 |
+| `README.md`、`docs/development.md`、`docs/platforms.md`、`docs/implementation.md` | 用户安装、平台总表、开发者指南、DSH 组合包与实现记录 |
+| `core/result.py` | `BAD_INPUT` 的恢复提示改为 `omnihub platforms` |
+
+### 验收
+
+- **离线**：干净工作树中 `python -m pytest` → 565 passed；`cd dsh && npm test`
+  → 40 passed。
+- **真实网络**（2026-12-29）：`omnihub check --platform hackernews --text` →
+  search/read 均 `ok`（hn-algolia，约 0.4s / 1.3s）。Twitter 首页推荐流已用
+  kimi-webbridge 真实登录态验证：翻页读取 7 条、切换 For You 标签、按已保存
+  坐标停止并标记边界。
+- **限制**：X 每次打开 `/home` 会重新生成推荐，旧坐标可能不在新 feed 中；此时
+  会读到本次 feed 末尾并更新坐标。推荐流坐标保存于浏览器 x.com localStorage，
+  按浏览器 profile 生效。工作区的 `omnihub/platforms/weread/` 仍是未完成的
+  本地草稿，不包含在本次发布中。
+- **发布**：tag `v0.4.0`；PyPI `omnihub 0.4.0` 的 wheel 与 sdist 已上传。
+
 ## 0.3.0（2026-12-01）
 
 - **版本**：`0.3.0`（`pyproject.toml`、`omnihub.__version__`）
