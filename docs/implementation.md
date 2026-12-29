@@ -26,7 +26,7 @@ Agent-Reach 目前是“一个平台一个 Python 类”的硬编码模型：
 2. 每个平台提供 `search`、`parse`、`read` 三项能力。
 3. 平台之间、平台内部工具之间都由**配置优先级**决定顺序。
 4. 搜索结果与正文读取分离：默认只返回链接与摘要，正文按需读取。
-5. 加/删平台不改中心注册表，`omnihub platforms` 与 SKILL.md 自动反映变化。
+5. 加/删平台不改中心注册表，`omnihub platforms` 与生成的平台参考技能自动反映变化。
 6. 保持现有 CLI 语法、JSON envelope、错误码兼容，支持渐进迁移。
 
 **非目标（首版不做）**：
@@ -729,6 +729,91 @@ manifest + `scripts/` 下的少量实现，共享能力全部走 `core/*` / `ada
 
 ---
 
+## 12.6 DeepSeek Harness 组合包
+
+`dsh/` 把 OmniHub 接入 DeepSeek Harness。它不 import Python 代码，只 spawn
+`omnihub` CLI 并解析已有的 envelope，因此 CLI 的 JSON 契约同时是三处共同的
+契约：命令行、生成的平台参考（`dsh/SKILL-platforms.md`）、以及模型看到的工具结果。
+
+### 包结构
+
+| 文件 | 作用 |
+|---|---|
+| `package.json` | 声明 `dsh.bundle.patch`、`engines.dsh`、peer 依赖 |
+| `cordis.patch.yml` | 两行 `insert`：`omnihub-tools` 与 `omnihub-skill`，可分别启用 |
+| `src/run.js` | argv 组装、`ctx.subprocess` spawn、超时/取消、错误码映射 |
+| `src/envelope.js` | 纯函数：envelope → 有界工具输出（丢弃 `raw`，截断 `text`） |
+| `src/tools.js` | 四个 `defineTool` 定义与 `Config` |
+| `src/skill.js` | 读两份静态文档并分别 `ctx.skills.register()`：内核 + 平台参考 |
+| `SKILL.md` | 手写的运行内核：选调用、读结果、错误恢复策略；保持小 |
+| `SKILL-platforms.md` | `omnihub skill` 的产物，提交入库，平台增删后重新生成 |
+| `tests/envelope.test.js` | `node:test`，只测纯函数，不依赖 DSH |
+
+### 为什么拆两行
+
+工具行与技能行互不读对方的状态：关掉技能，工具照常；关掉工具，技能照常。
+这与 `dsh-sop` 的 service / tools 分法一致，也让用户能按需缩小上下文成本。
+
+### 工具契约
+
+- **argv 数组**，不拼 shell 字符串，与第 11 节一致。
+- **错误码透传**：`envelope.error.code` 原样带给模型；只有参数性质的 `BAD_INPUT`
+  （`unknown platform`、`unknown parameter`、`unrecognized arguments`）映射为
+  `ToolArgsError`，manifest 损坏等宿主侧问题仍按普通失败报告并保留 `hint`。
+- **`ok:false` 不等于失败**：`doctor` 在存在 `error` 级平台时返回 `ok:false` 且
+  `error:null`，报告本身就是结果。只有 `envelope.error` 非空才抛错。
+- **退出码语义**沿用 `cli._exit_code`：0 成功 / 2 `BAD_INPUT` / 1 其余。
+- **`--timeout` 只传给会触网的动作**。`platforms`、`doctor` 等本地命令会拒绝
+  未知参数，因此 `run.js` 用白名单决定是否追加。
+- **超时与取消分开归类**：工具自身的 deadline 归为 `TIMEOUT`，调用方取消
+  透传框架的 abort reason；两者都不会被误报成"无法启动 omnihub"。
+- **有界输出**：`raw` 丢弃；`search` 的 `text` 默认 1200 字符、`read` 默认
+  12000 字符，截断处加显式标记并在 `note` 里说明，避免模型把"截断"误读成"页面很短"。
+- **`cooldown` 与 `status` 正交**：冷却不改变 `status`，因此 `doctor` 投影在
+  `status: ok` 但 `cooldowns` 非空时也会保留该平台，并带上 `code`、`scope` 与
+  `retry_after_seconds`。
+- **`enrich_errors` 单独投影**：`--enrich` 的失败写在 `meta.enrich_errors`，
+  不在 `attempts` 里；两者混为一谈会让模型分不清"来源被跳过"与"正文读取失败"。
+- **参数边界在插件侧校验**：`limit` 限 1–50、`enrich` 限 0–10，越界直接
+  报参数错误，而不是把 `--limit -5` 传给上游换来一个 400。
+- **cwd 固定为 `$HOME`**，避免 CLI 按当前仓库扫出意外的项目插件目录。
+
+### 密钥策略
+
+DSH 的 `ctx.subprocess` 在 spawn 前剥掉所有匹配 `KEY|PASSWORD|SECRET|TOKEN`
+的环境变量（`SENSITIVE_ENV_PATTERN`）。因此 `GITHUB_TOKEN` / `EXA_API_KEY`
+不会自动进入子进程，必须二选一：
+
+1. 写入 `~/.omnihub/secrets.yaml`，由 CLI 自己读取（默认推荐，密钥不进 DSH 配置）。
+2. 在该行的 `forwardEnv` 列出变量名，插件从 `process.env` 快照后通过 spawn spec
+   的显式 `env` 传入——显式 env 在清洗**之后**合并，因此会保留。
+
+### 权限边界
+
+工具走 `dsh-subprocess-local`，与 `bash` 工具的 `dsh-bash-sandbox` 是两条路径：
+子进程拥有本机文件全权，不受 workspace-write 约束。这一点写在 bundle 的详情文案里，
+不让用户误以为它受沙箱限制。
+
+### 验证状态
+
+- 单元测试：`dsh/` 下 `npm test` → 36 项通过（纯函数，无外部依赖）。
+- 端到端：在镜像 profile 解析顺序的临时根目录里跑真实 CLI，7/7 通过；
+  `omnihub_platforms` 5.1 KB、`doctor` 2.4 KB、`search --limit 3` 4.6 KB、
+  `read` 0.3 KB，坏平台名返回 `ToolArgsError`。
+- 实机：工具与技能均已随 `install_bundle` 上线并热加载生效，`github` 路由
+  （`read https://github.com/pallets/flask/issues/42` → backend `github-api`）、
+  `hackernews` 路由、`doctor` 的降级原因（浏览器扩展未连接）、冷却平台保留
+  （`status: ok` + `retry_after_seconds`）均正确。
+- 失败路径实测：慢调用 406 ms 触发 `TIMEOUT`（预算 400 ms）；调用方取消透传
+  `user cancelled the turn`；`limit: -5` 直接得到参数错误。
+- UI/UX 评审已跑过一轮，修复了其中两个会导致功能失效的问题（`ok:false`
+  报告被丢弃、超时被误报为启动失败）与一批可读性问题。
+- **未验证**：需要登录态的浏览器平台（知乎、小红书、B 站字幕、各 chat 平台）
+  在当前机器上因扩展未连接无法实测；`Plugin Manager` 里的渲染外观、图标与
+  详情页未做浏览器核对（环境无浏览器控制），图标对比度与几何是离线计算的。
+
+---
+
 ## 13. 迁移计划
 
 ### M0 — 契约层（无行为变化）
@@ -1147,6 +1232,39 @@ kimi-webbridge daemon 适配器、`--enrich N` 与 `web` 浏览器读取来源�
   （search 约 4.3s、read 约 5.8s）；真实读取问题页返回前三个回答、指定回答
   页只返回目标回答、专栏文章返回完整正文。本机未配置 `JINA_API_KEY`，因此
   Jina 优先路径由单测覆盖（来源门控、URL 与 `Authorization` 头、失败回退）。
+
+**M5 Hacker News 平台（2026-12-04）**
+
+- `hackernews` (260, `capabilities: [http]`)：Hacker News 官方只有 Firebase
+  API，评论需要逐条请求；公开的 Algolia HN 镜像一次请求即可返回整棵嵌套
+  评论树，因此 `search` 与 `read` 都走它（`https://hn.algolia.com/api/v1`），
+  不需要 Key、登录或浏览器。
+- `search`：`/search` 或 `/search_by_date`，`attributesToRetrieve` 只取标题、
+  链接、作者、时间、points、评论数和正文，避免 Algolia 把每条故事的
+  `children` 全量返回。`sort=relevance|date`，`tags` 限定
+  `story` / `ask_hn` / `show_hn` / `poll` / `job`。item 的 `url` 是 HN 讨论
+  链接（便于下一次 `read` 直接拿到评论），原文链接放在 `raw.article_url`。
+- `read`：接受 HN item URL/id、原文 URL、故事标题，或
+  `https://news.ycombinator.com/`（返回首页列表）。URL/标题先经 Algolia
+  搜索解析成 story id（URL 按去掉 scheme/`www.`/尾斜杠后的 host+path 匹配）；
+  `/items/<id>` 返回整棵树后，脚本把 HN 的 HTML 子集（`<p>`、`<a>`、
+  `<pre><code>`、实体）转成文本，按 `comments`（默认 50，0 关闭）与
+  `max_depth`（0 为整棵树）渲染缩进评论；被删除但仍有回复的节点保留
+  `[deleted]` 占位。
+- 链接文章正文为 best effort：先用 `https://r.jina.ai/<article>`，Jina 被
+  403/风控拦截时回退到直连 HTTP + HTML 转文本，并截断到 `article_chars`；
+  `raw.article_source` 记录 `jina` / `direct`，两者都失败只写入
+  `raw.article_error`，评论与故事正文仍正常返回。`include_article=false`
+  可完全跳过这次额外请求，`check` 即使用该参数。
+- `read` 的 `target` 不做 `format: url` 校验，因为标题不是 URL；原文 URL 通常
+  会先被 URL 路由分给 `web`，需要 HN 讨论时显式 `--platform hackernews`。
+- **验收结果**：新增 `tests/test_hackernews_platform.py` 26 项离线用例（搜索
+  映射、排序/标签、Ask HN 正文、评论层级/上限/删除占位、HTML 转换、Jina
+  正文与直连回退/失败降级、原文 URL/标题解析、首页列表、manifest 与 builtin
+  适配器接线）；真实读取 HN 首页与故事（含 1227 条评论的线程只渲染前 N 条、
+  正文经直连回退成功）；全量 `python -m pytest` 561 passed / 2 failed，两个失败仍是未跟踪的
+  `omnihub/platforms/weread/`（没有 `platform.yaml`）导致的既有全目录断言，
+  与 0.3.0 记录一致。
 
 ### M5 — 加固与发布
 

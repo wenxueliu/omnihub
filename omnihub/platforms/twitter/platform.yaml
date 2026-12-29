@@ -1,5 +1,5 @@
 id: twitter
-description: Twitter/X search and thread reads through the user's logged-in browser.
+description: Twitter/X search, tweet threads, and the home For You feed through the user's logged-in browser.
 version: 1
 level: optional
 priority: 150
