@@ -1,0 +1,29 @@
+{
+  "hits": [
+    {
+      "objectID": "45751400",
+      "title": "Uv is the best thing to happen to the Python ecosystem in a decade",
+      "url": "https://emily.space/posts/251023-uv",
+      "author": "todsacerdoti",
+      "created_at": "2025-10-29T18:57:29Z",
+      "created_at_i": 1761764249,
+      "points": 2214,
+      "num_comments": 1324,
+      "story_text": null,
+      "_tags": ["story", "author_todsacerdoti", "story_45751400"]
+    },
+    {
+      "objectID": "20915746",
+      "title": "Ask HN: What are you working on?",
+      "url": null,
+      "author": "example",
+      "created_at": "2025-01-01T00:00:00Z",
+      "created_at_i": 1735689600,
+      "points": 42,
+      "num_comments": 2,
+      "story_text": "Tell us what you are building.<p>Anything goes.",
+      "_tags": ["story", "ask_hn", "story_20915746"]
+    }
+  ],
+  "nbHits": 2
+}

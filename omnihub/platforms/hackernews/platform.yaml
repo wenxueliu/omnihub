@@ -1,0 +1,97 @@
+id: hackernews
+description: Hacker News story search, front-page listing, and reads with linked article text and nested comments.
+version: 1
+level: default
+priority: 260
+capabilities: [http]
+
+check:
+  search: {query: "python", limit: 1}
+  read:
+    target: "https://news.ycombinator.com/item?id=1"
+    include_article: false
+    comments: 20
+
+domains:
+  - news.ycombinator.com
+  - hn.algolia.com
+
+requires:
+  adapters: [http, builtin]
+
+actions:
+  search:
+    params:
+      query:
+        type: str
+        required: true
+        description: Keywords to search Hacker News stories for.
+      limit:
+        type: int
+        default: 10
+        minimum: 1
+        maximum: 50
+        description: Maximum number of stories.
+      sort:
+        type: str
+        default: relevance
+        choices: [relevance, date]
+        description: Sort by Algolia relevance or newest first.
+      tags:
+        type: str
+        default: story
+        choices: [story, ask_hn, show_hn, poll, job]
+        description: Restrict results to one Hacker News story type.
+    sources:
+      - adapter: builtin
+        name: hn-algolia
+        call: search
+        script: scripts/hackernews.py
+        priority: 10
+        timeout: 25
+        min_interval: 1
+
+  read:
+    params:
+      target:
+        type: str
+        required: true
+        description: >-
+          HN item URL/id, the linked article URL, a story title, or
+          https://news.ycombinator.com/ for the current front page.
+      comments:
+        type: int
+        default: 50
+        minimum: 0
+        maximum: 500
+        description: Maximum number of comments to render (0 disables comments).
+      max_depth:
+        type: int
+        default: 0
+        minimum: 0
+        maximum: 50
+        description: Maximum reply depth (0 means the whole tree).
+      include_article:
+        type: bool
+        default: true
+        description: Fetch the linked article text through Jina Reader (best effort).
+      article_chars:
+        type: int
+        default: 6000
+        minimum: 500
+        maximum: 20000
+        description: Maximum characters of linked article text.
+      limit:
+        type: int
+        default: 30
+        minimum: 1
+        maximum: 50
+        description: Number of stories when target is the Hacker News front page.
+    sources:
+      - adapter: builtin
+        name: hn-algolia
+        call: read
+        script: scripts/hackernews.py
+        priority: 10
+        timeout: 120
+        min_interval: 1

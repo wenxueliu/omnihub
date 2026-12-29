@@ -1,0 +1,29 @@
+{
+  "hits": [
+    {
+      "objectID": "50749376",
+      "title": "Prelude 9B open European model",
+      "url": "https://example.com/prelude",
+      "author": "alice",
+      "created_at": "2026-12-04T02:00:00Z",
+      "created_at_i": 1796349600,
+      "points": 507,
+      "num_comments": 182,
+      "story_text": null,
+      "_tags": ["story", "front_page", "story_50749376"]
+    },
+    {
+      "objectID": "50744609",
+      "title": "Cloudflare will be fully post-quantum in 2027",
+      "url": "https://example.com/post-quantum",
+      "author": "bob",
+      "created_at": "2026-12-04T01:30:00Z",
+      "created_at_i": 1796347800,
+      "points": 726,
+      "num_comments": 399,
+      "story_text": null,
+      "_tags": ["story", "front_page", "story_50744609"]
+    }
+  ],
+  "nbHits": 2
+}
