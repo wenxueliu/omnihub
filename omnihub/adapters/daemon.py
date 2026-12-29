@@ -92,6 +92,9 @@ _TAB_ACTIONS = frozenset({"read", "browse", "chat"})
 #: Closing a tab is maintenance, not part of the query; never inherit the
 #: action's (possibly long) timeout.
 _CLOSE_TIMEOUT = 5.0
+#: Page.bringToFront is emulated by kimi-webbridge when it cannot steal focus;
+#: it makes a background tab render so lazy/infinite feeds actually load.
+_FOCUS_TIMEOUT = 5.0
 
 
 def _load_script_code(path: Path) -> str:
@@ -934,6 +937,7 @@ class DaemonAdapter:
             maximum=_MAX_LIMIT,
         )
         new_tab = _as_bool(args.pop("new_tab", False))
+        bring_to_front = _as_bool(args.pop("bring_to_front", False))
         group_title = args.pop("group_title", None)
         login_markers = _string_list(args.pop("login_url", None))
         user_agent = args.pop("user_agent", None)
@@ -1030,6 +1034,24 @@ class DaemonAdapter:
                     f"kimi-webbridge browse landed on a login page ({marker}); "
                     "log in to this site in the connected browser",
                 )
+
+        if bring_to_front:
+            # Background tabs are throttled/not painted, so pages that load
+            # content on scroll (X's home feed) would only yield the first
+            # viewport. The daemon emulates focus instead of stealing the
+            # user's focus; a daemon without CDP simply keeps the old path.
+            try:
+                self._command(
+                    base,
+                    "cdp",
+                    {"method": "Page.bringToFront", "params": {}},
+                    session,
+                    ctx,
+                    timeout=_FOCUS_TIMEOUT,
+                    max_bytes=max_bytes,
+                )
+            except OmniHubError:
+                pass
 
         waited_out = False
         if wait_for:

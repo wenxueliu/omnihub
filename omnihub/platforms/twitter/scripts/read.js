@@ -1,5 +1,10 @@
 (async () => {
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+  // innerText / slice(0, 120) can leave a lone surrogate (emoji cut in half);
+  // JSON.stringify would emit it as \ud83d and Python's JSON print fails on it.
+  const wellFormed = value => (typeof value === 'string' ? value.replace(
+    /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '',
+  ) : value);
   const loginOrBlocked = () => {
     if (location.href.includes('/i/flow/login') || document.querySelector('input[autocomplete="username"]')) {
       return JSON.stringify({login: true, message: 'x.com requires a logged-in browser session'});
@@ -42,16 +47,16 @@
     const coordinate = coordinateOf(cell);
     if (!coordinate) return null;
     const textEl = cell.querySelector('[id$="-text"]') || cell.querySelector('[data-testid="tweetText"]');
-    const text = (textEl ? textEl.innerText : '').trim();
+    const text = wellFormed((textEl ? textEl.innerText : '').trim());
     const authorEl = cell.querySelector('[id$="-author"]') || cell.querySelector('[data-testid="User-Name"]');
-    const author = authorEl ? (authorEl.innerText || '').trim().split('\n')[0].trim() : null;
+    const author = authorEl ? wellFormed((authorEl.innerText || '').trim().split('\n')[0].trim()) : null;
     const timeEl = cell.querySelector('time[datetime]');
     const timeLink = cell.querySelector('a[id$="-time"]');
     const published = timeEl
       ? timeEl.getAttribute('datetime')
       : (timeLink ? (timeLink.innerText || '').trim() : null);
     return {
-      title: text.slice(0, 120) || coordinate,
+      title: wellFormed(text.slice(0, 120)) || coordinate,
       url: 'https://x.com' + coordinate,
       author: author || null,
       published_at: published || null,
@@ -70,11 +75,11 @@
     }
     const textEl = article.querySelector('[data-testid="tweetText"]');
     const nameEl = article.querySelector('[data-testid="User-Name"]');
-    const text = article.innerText.trim();
+    const text = wellFormed(article.innerText.trim());
     return JSON.stringify({
       url: location.href,
-      title: (textEl ? textEl.innerText : text).slice(0, 120),
-      author: nameEl ? nameEl.innerText.split('\n')[0].trim() : null,
+      title: wellFormed((textEl ? textEl.innerText : text).slice(0, 120)),
+      author: nameEl ? wellFormed(nameEl.innerText.split('\n')[0].trim()) : null,
       text
     });
   }

@@ -92,7 +92,9 @@ actions:
           url: "${target}"
           wait_for: "article"
           wait_ms: 15000
+          limit: 50
           new_tab: false
+          bring_to_front: true
           group_title: "omnihub: twitter read"
           login_url:
             - "/i/flow/login"
