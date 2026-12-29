@@ -1,0 +1,16 @@
+# dsh-omnihub: OmniHub's Host half for DeepSeek Harness.
+#
+# `tools` exposes omnihub_search / omnihub_read / omnihub_doctor to the model;
+# `skill` publishes the generated SKILL.md so the model also knows when to reach
+# for a specific platform. Each row is independent: disabling one leaves the
+# other working, because the tool rows never read the skill body and the skill
+# row never spawns a process.
+
+- insert:
+    - id: omnihub-tools
+      name: dsh-omnihub/tools
+      config: {}
+
+    - id: omnihub-skill
+      name: dsh-omnihub/skill
+      config: {}

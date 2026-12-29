@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="300" viewBox="0 0 640 300">
+  <!-- Background panel -->
+  <rect width="640" height="300" fill="#F5F6FC"/>
+  <rect x="32" y="40" width="264" height="220" rx="12" fill="#FFFFFF" stroke="#DFE4EF" stroke-width="1.5"/>
+  <rect x="320" y="40" width="288" height="220" rx="12" fill="#FFFFFF" stroke="#DFE4EF" stroke-width="1.5"/>
+
+  <!-- Left: plugin rows -->
+  <rect x="52" y="62" width="72" height="8" rx="4" fill="#ACB5CF"/>
+
+  <rect x="52" y="92" width="224" height="52" rx="9" fill="#FFFFFF" stroke="#4D6BFE" stroke-width="1.6"/>
+  <rect x="64" y="104" width="28" height="28" rx="8" fill="#E8EDFF"/>
+  <circle cx="78" cy="118" r="5.6" stroke="#4D6BFE" stroke-width="1.8" fill="none"/>
+  <circle cx="78" cy="118" r="2" fill="#4D6BFE"/>
+  <rect x="102" y="107" width="96" height="8" rx="4" fill="#3D4763"/>
+  <rect x="102" y="121" width="140" height="7" rx="3.5" fill="#ACB5CF"/>
+  <rect x="232" y="106" width="32" height="16" rx="8" fill="#E8EDFF"/>
+  <circle cx="256" cy="114" r="6" fill="#4D6BFE"/>
+
+  <rect x="52" y="156" width="224" height="52" rx="9" fill="#FFFFFF" stroke="#DFE4EF" stroke-width="1.6"/>
+  <rect x="64" y="168" width="28" height="28" rx="8" fill="#E8EDFF"/>
+  <circle cx="78" cy="182" r="5.6" stroke="#4D6BFE" stroke-width="1.8" fill="none"/>
+  <circle cx="78" cy="182" r="2" fill="#4D6BFE"/>
+  <rect x="102" y="171" width="78" height="8" rx="4" fill="#3D4763"/>
+  <rect x="102" y="185" width="118" height="7" rx="3.5" fill="#ACB5CF"/>
+  <rect x="232" y="170" width="32" height="16" rx="8" fill="#EEF1F8"/>
+  <circle cx="240" cy="178" r="6" fill="#ACB5CF"/>
+
+  <!-- Right: a search result list feeding three platforms -->
+  <rect x="340" y="62" width="72" height="8" rx="4" fill="#ACB5CF"/>
+
+  <!-- hub -->
+  <circle cx="404" cy="150" r="30" fill="#E8EDFF" stroke="#4D6BFE" stroke-width="2"/>
+  <circle cx="404" cy="150" r="11" fill="#4D6BFE"/>
+  <circle cx="404" cy="150" r="3.4" fill="#FFFFFF"/>
+  <circle cx="431" cy="123" r="4" fill="#0E9E74"/>
+  <circle cx="377" cy="123" r="4" fill="#0E9E74"/>
+  <circle cx="431" cy="177" r="4" fill="#0E9E74"/>
+  <circle cx="377" cy="177" r="4" fill="#0E9E74"/>
+
+  <!-- spokes -->
+  <path d="M446 150H492" stroke="#ACB5CF" stroke-width="2" stroke-linecap="round"/>
+  <path d="M484 144L493 150L484 156" stroke="#ACB5CF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+
+  <!-- result cards -->
+  <rect x="496" y="96" width="96" height="34" rx="7" fill="#FFFFFF" stroke="#DFE4EF" stroke-width="1.4"/>
+  <rect x="506" y="106" width="52" height="6" rx="3" fill="#3D4763"/>
+  <rect x="506" y="117" width="68" height="5" rx="2.5" fill="#ACB5CF"/>
+
+  <rect x="496" y="140" width="96" height="34" rx="7" fill="#FFFFFF" stroke="#4D6BFE" stroke-width="1.6"/>
+  <rect x="506" y="150" width="60" height="6" rx="3" fill="#3D4763"/>
+  <rect x="506" y="161" width="48" height="5" rx="2.5" fill="#ACB5CF"/>
+
+  <rect x="496" y="184" width="96" height="34" rx="7" fill="#FFFFFF" stroke="#DFE4EF" stroke-width="1.4"/>
+  <rect x="506" y="194" width="44" height="6" rx="3" fill="#3D4763"/>
+  <rect x="506" y="205" width="72" height="5" rx="2.5" fill="#ACB5CF"/>
+
+  <!-- platform chips under the cards -->
+  <rect x="340" y="228" width="66" height="16" rx="8" fill="#E8EDFF"/>
+  <rect x="414" y="228" width="66" height="16" rx="8" fill="#E8EDFF"/>
+  <rect x="488" y="228" width="66" height="16" rx="8" fill="#E8EDFF"/>
+  <rect x="562" y="228" width="20" height="16" rx="8" fill="#E8EDFF"/>
+</svg>

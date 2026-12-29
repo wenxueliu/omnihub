@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "OmniHub",
+    "description": "用一份统一的搜索结果检索与读取 20 多个站点，而不必为每个站点单独写集成：GitHub、Reddit、知乎、微信公众号、B 站、arXiv、Hacker News 以及公共网页，每个站点都有专门的读取器。会新增四个工具和两份 OmniHub 技能：使用指南与生成的平台参考。需要 PATH 上有 `omnihub` 命令行；密钥从 `~/.omnihub/secrets.yaml` 或 forwardEnv 设置读取。",
+    "detail": "docs/DETAIL.zh.md"
+  }
+}

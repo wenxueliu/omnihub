@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "OmniHub",
+    "description": "Search and read 20+ sites through one normalized result instead of one integration per site — GitHub, Reddit, Zhihu, WeChat, Bilibili, arXiv, Hacker News and the public web, with a dedicated reader per site. Adds four tools plus two OmniHub skills: an operating guide and the generated platform reference. Requires the `omnihub` CLI on PATH; credentials come from `~/.omnihub/secrets.yaml` or the forwardEnv setting.",
+    "detail": "docs/DETAIL.md"
+  }
+}
