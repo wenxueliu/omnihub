@@ -237,6 +237,53 @@ def test_browser_read_sources_return_a_daemon_page():
         assert daemon.calls[0].args["url"] == target
 
 
+def test_twitter_read_home_returns_for_you_feed_entries_with_coordinates():
+    registry = _registry()
+    target = "https://x.com/home"
+    daemon = DaemonStub(
+        lambda call: RawResult(
+            data={
+                "entries": [
+                    {
+                        "title": "First tweet",
+                        "url": "https://x.com/alice/status/1",
+                        "author": "alice",
+                        "text": "First tweet",
+                        "coordinate": "/alice/status/1",
+                    },
+                    {
+                        "title": "Second tweet",
+                        "url": "https://x.com/bob/status/2",
+                        "author": "bob",
+                        "text": "Second tweet",
+                        "coordinate": "/bob/status/2",
+                    },
+                ],
+                "previous": "/carol/status/3",
+                "reached_previous": True,
+                "feed_ended": False,
+            }
+        )
+    )
+    result = run_action(
+        registry,
+        DEFAULT_ROUTING,
+        action="read",
+        params={"target": target},
+        ctx=FakeCtx(),
+        platform="twitter",
+        adapters={"daemon": daemon, "http": HttpStub()},
+    )
+    assert result["ok"] is True
+    assert result["backend"] == "kimi-browser"
+    assert [item["url"] for item in result["items"]] == [
+        "https://x.com/alice/status/1",
+        "https://x.com/bob/status/2",
+    ]
+    assert result["items"][0]["raw"]["coordinate"] == "/alice/status/1"
+    assert daemon.calls[0].args["url"] == target
+
+
 def test_zhihu_read_prefers_jina_when_api_key_is_configured():
     registry = _registry()
     target = "https://www.zhihu.com/question/1/answer/2"

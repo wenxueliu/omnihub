@@ -81,7 +81,7 @@ actions:
         type: str
         format: url
         required: true
-        description: Tweet URL on x.com or twitter.com.
+        description: Tweet URL on x.com or twitter.com, or https://x.com/home for the For You feed.
     sources:
       - adapter: daemon
         name: kimi-browser
@@ -92,13 +92,13 @@ actions:
           url: "${target}"
           wait_for: "article"
           wait_ms: 15000
-          limit: 1
           new_tab: false
           group_title: "omnihub: twitter read"
           login_url:
             - "/i/flow/login"
         parse:
+          - json_items:entries
           - daemon_page
         priority: 10
-        timeout: 60
+        timeout: 180
         min_interval: 2
