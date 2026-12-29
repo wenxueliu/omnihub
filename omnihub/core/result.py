@@ -44,7 +44,7 @@ DEFAULT_HINTS = {
     TIMEOUT: "The operation timed out. Inspect channel status and the failed stage; do not reopen login windows or repeat requests in a loop.",
     RATE_LIMITED: "The platform reported a rate limit. OmniHub pauses this channel; respect retry_after_seconds and do not switch backends.",
     NOT_FOUND: "The requested content does not exist. Check the link or id.",
-    BAD_INPUT: "Invalid arguments. Run `omnihub channels` to see valid usage.",
+    BAD_INPUT: "Invalid arguments. Run `omnihub platforms` to see valid usage.",
 }
 
 _MAX_MESSAGE_CHARS = 500
