@@ -50,7 +50,9 @@ browser; only `scripts/hackernews.py` ships here.
   Jina Reader, then a direct HTTP fetch if Jina is blocked. Success is best
   effort and never blocks the comments.
 - `article_chars` — `int`, default `6000`, range `500–20000`.
-- `limit` — `int`, default `30`, range `1–50`; only for the front-page list.
+- `limit` — `int`, default `30`, range `1–200`; only for the front-page list.
+  Values above 30 page through `news.ycombinator.com/news?p=2,3,...` using
+  the HTML listing (Algolia's `front_page` tag only contains the first page).
 
 ## Multi-source use
 

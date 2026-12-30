@@ -28,6 +28,7 @@ from omnihub.core.result import (
 )
 
 _API = "https://hn.algolia.com/api/v1"
+_HN_NEWS = "https://news.ycombinator.com/news"
 _ITEM_WEB = "https://news.ycombinator.com/item?id={id}"
 _JINA = "https://r.jina.ai/"
 _JSON_HEADERS = {"Accept": "application/json", "User-Agent": "omnihub/0.1"}
@@ -42,6 +43,7 @@ _ARTICLE_HTML_HEADERS = {
 }
 
 _MAX_RESULTS = 50
+_MAX_FRONT_PAGE = 200
 _MAX_COMMENTS = 500
 _MAX_DEPTH = 50
 _MAX_ARTICLE_CHARS = 20000
@@ -252,6 +254,214 @@ def _html_to_text(value: Any) -> str:
         return re.sub(r"\s+", " ", html.unescape(stripped)).strip()
     return parser.text()
 
+
+class _FrontPageParser(HTMLParser):
+    """Parse news.ycombinator.com/news story rows.
+
+    The Algolia ``front_page`` tag only holds the current first page (~30
+    stories). Larger front-page requests page through the HTML listing
+    (``?p=2``, ``?p=3``, ...); this parser extracts the same story fields
+    from those rows.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.rows: list[dict[str, Any]] = []
+        self._row: Optional[dict[str, Any]] = None
+        self._titleline = False
+        self._title_anchor = False
+        self._title_href = ""
+        self._title_parts: list[str] = []
+        self._subtext = False
+        self._score = False
+        self._score_parts: list[str] = []
+        self._age = False
+        self._author = False
+        self._author_parts: list[str] = []
+        self._comment = False
+        self._comment_parts: list[str] = []
+
+    @staticmethod
+    def _class_tokens(attrs: list[tuple[str, Optional[str]]]) -> set[str]:
+        for key, value in attrs:
+            if key.lower() == "class" and value:
+                return set(value.split())
+        return set()
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, Optional[str]]]) -> None:
+        tag = tag.lower()
+        if tag == "tr":
+            classes = self._class_tokens(attrs)
+            if "athing" in classes:
+                story_id = dict(attrs).get("id") or ""
+                if str(story_id).isdigit():
+                    self._row = {
+                        "id": int(story_id),
+                        "title": None,
+                        "article_url": None,
+                        "points": None,
+                        "author": None,
+                        "published_at": None,
+                        "num_comments": None,
+                    }
+                    self.rows.append(self._row)
+            return
+        if self._row is None:
+            return
+        if tag == "td" and "subtext" in self._class_tokens(attrs):
+            self._subtext = True
+        elif tag == "span":
+            classes = self._class_tokens(attrs)
+            if "titleline" in classes:
+                self._titleline = True
+            elif "score" in classes:
+                self._score = True
+                self._score_parts = []
+            elif "age" in classes:
+                self._age = True
+                self._row["published_at"] = dict(attrs).get("title") or self._row["published_at"]
+        elif tag == "a":
+            href = dict(attrs).get("href") or ""
+            if self._titleline and self._row["title"] is None and not self._title_anchor:
+                self._title_anchor = True
+                self._title_href = href
+                self._title_parts = []
+            elif href.startswith("user?id=") and self._subtext:
+                self._author = True
+                self._author_parts = []
+            elif href.startswith("item?id=") and self._subtext and not self._age:
+                self._comment = True
+                self._comment_parts = []
+
+    def handle_data(self, data: str) -> None:
+        if self._row is None:
+            return
+        if self._title_anchor:
+            self._title_parts.append(data)
+        elif self._score:
+            self._score_parts.append(data)
+        elif self._author:
+            self._author_parts.append(data)
+        elif self._comment:
+            self._comment_parts.append(data)
+
+    def handle_endtag(self, tag: str) -> None:
+        tag = tag.lower()
+        if tag == "td":
+            self._subtext = False
+            return
+        if self._row is None:
+            return
+        if tag == "span":
+            if self._titleline:
+                self._titleline = False
+            elif self._score:
+                match = re.search(r"\d+", "".join(self._score_parts))
+                self._row["points"] = int(match.group()) if match else None
+                self._score = False
+            elif self._age:
+                self._age = False
+        elif tag == "a":
+            if self._title_anchor:
+                self._row["title"] = "".join(self._title_parts).strip() or None
+                if _HTTP_RE.match(self._title_href):
+                    self._row["article_url"] = self._title_href
+                self._title_anchor = False
+            elif self._author:
+                self._row["author"] = "".join(self._author_parts).strip() or None
+                self._author = False
+            elif self._comment:
+                text = "".join(self._comment_parts).casefold()
+                match = re.search(r"\d+", text)
+                self._row["num_comments"] = int(match.group()) if match else (
+                    0 if "discuss" in text else None
+                )
+                self._comment = False
+
+
+def _parse_front_page_rows(html_text: str) -> list[dict[str, Any]]:
+    parser = _FrontPageParser()
+    try:
+        parser.feed(html_text)
+        parser.close()
+    except Exception:
+        return []
+    return [row for row in parser.rows if row.get("title") and row.get("id")]
+
+
+def _front_page_html_item(row: dict[str, Any]) -> dict:
+    story_id = int(row["id"])
+    hn_url = _ITEM_WEB.format(id=story_id)
+    article_url = _url(row.get("article_url"))
+    author = row.get("author")
+    published = row.get("published_at")
+    if published and not str(published).endswith(("Z", "+00:00")):
+        published = f"{published}Z"
+    lines: list[str] = []
+    if article_url:
+        lines.append(f"Article: {article_url}")
+    stats: list[str] = []
+    if row.get("points") is not None:
+        stats.append(f"{row['points']} points")
+    if row.get("num_comments") is not None:
+        stats.append(f"{row['num_comments']} comments")
+    if author:
+        stats.append(f"by {author}")
+    if published:
+        stats.append(str(published))
+    if stats:
+        lines.append(" · ".join(stats))
+    return make_item(
+        title=row.get("title"),
+        url=hn_url,
+        author=author,
+        published_at=published,
+        text="\n\n".join(lines) or None,
+        raw={
+            "id": story_id,
+            "hn_url": hn_url,
+            "article_url": article_url,
+            "points": row.get("points"),
+            "num_comments": row.get("num_comments"),
+            "list": "front_page",
+            "source": "news_html",
+        },
+    )
+
+
+def _front_page_html_page(ctx: Any, page: int) -> str:
+    url = _HN_NEWS if page == 1 else f"{_HN_NEWS}?p={page}"
+    raw = ctx.http(url, headers=_ARTICLE_HTML_HEADERS, timeout=20)
+    return str(getattr(raw, "text", "") or "")
+
+
+def _front_page_html(ctx: Any, limit: int) -> list[dict]:
+    items: list[dict] = []
+    seen: set[int] = set()
+    page = 1
+    while len(items) < limit and page <= 50:
+        html_text = _front_page_html_page(ctx, page)
+        rows = _parse_front_page_rows(html_text)
+        if not rows:
+            if page == 1:
+                raise OmniHubError(
+                    UPSTREAM_BROKEN, "Hacker News returned no front page stories"
+                )
+            break
+        added = 0
+        for row in rows:
+            story_id = int(row["id"])
+            if story_id in seen:
+                continue
+            seen.add(story_id)
+            items.append(_front_page_html_item(row))
+            added += 1
+            if len(items) >= limit:
+                break
+        if added == 0:
+            break
+        page += 1
+    return items[:limit]
 
 # -- Algolia -------------------------------------------------------------
 
@@ -577,7 +787,10 @@ def search(
 
 
 def _front_page(ctx: Any, values: dict[str, Any]) -> list[dict]:
-    limit_n = _int_param(values, "limit", 30, 1, _MAX_RESULTS)
+    limit_n = _int_param(values, "limit", 30, 1, _MAX_FRONT_PAGE)
+    if limit_n > 30:
+        # Algolia's front_page tag only has the current first page (~30).
+        return _front_page_html(ctx, limit_n)
     payload = _search_payload(
         ctx, "", sort="relevance", tags="front_page", limit=limit_n
     )

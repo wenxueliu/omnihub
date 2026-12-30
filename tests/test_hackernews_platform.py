@@ -450,6 +450,52 @@ def test_front_page_limit_is_applied():
     assert len(items) == 1
 
 
+def _news_row(story_id: int, *, points: int = 1, comments: int = 1) -> str:
+    return (
+        f"<tr class='athing submission' id='{story_id}'>"
+        "<td class='title'><span class='titleline'>"
+        f"<a href='https://example.com/{story_id}'>Story {story_id}</a>"
+        "</span></td></tr>"
+        "<tr><td colspan='2'></td><td class='subtext'>"
+        f"<span class='score' id='score_{story_id}'>{points} points</span> by "
+        f"<a href='user?id=user{story_id}'>user{story_id}</a> "
+        f"<span class='age' title='2026-12-29T20:01:30'>"
+        f"<a href='item?id={story_id}'>1 hour ago</a></span> | "
+        f"<a href='item?id={story_id}'>{comments} comments</a>"
+        "</td></tr>"
+    )
+
+
+def test_front_page_over_30_pages_through_news_html():
+    hn = _load()
+    page1 = "".join(_news_row(i) for i in range(1, 21))
+    page2 = "".join(_news_row(i) for i in range(21, 41))
+    ctx = HttpStub([
+        ("news.ycombinator.com/news?p=2", RawResult(text=page2)),
+        ("news.ycombinator.com/news", RawResult(text=page1)),
+    ])
+
+    items = hn.read(
+        "https://news.ycombinator.com/news", params={"limit": 31}, ctx=ctx
+    )
+
+    assert len(items) == 31
+    first = items[0]
+    assert first["title"] == "Story 1"
+    assert first["url"] == "https://news.ycombinator.com/item?id=1"
+    assert first["raw"]["article_url"] == "https://example.com/1"
+    assert first["raw"]["list"] == "front_page"
+    assert first["raw"]["source"] == "news_html"
+    assert first["raw"]["points"] == 1
+    assert first["raw"]["num_comments"] == 1
+    assert first["published_at"] == "2026-12-29T20:01:30Z"
+    assert items[-1]["title"] == "Story 31"
+    assert [url for url, _ in ctx.calls] == [
+        "https://news.ycombinator.com/news",
+        "https://news.ycombinator.com/news?p=2",
+    ]
+
+
 # -- HTML ----------------------------------------------------------------
 
 
